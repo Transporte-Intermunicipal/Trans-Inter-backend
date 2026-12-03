@@ -900,10 +900,25 @@ BEGIN
   PERFORM a('V-02 vw_viaje_disponibilidad: v1 tiene 4 sillas, 1 libre, no agotado, venta abierta', NULL,
     $q$ SELECT sillas_total = 4 AND sillas_libres = 1 AND NOT agotado AND venta_abierta
           FROM vw_viaje_disponibilidad WHERE viaje_id = fx('v1') $q$);
-  PERFORM a('V-03 vw_viaje_disponibilidad: una reserva vencida cuenta como silla libre (RN-RES-09)',
+  PERFORM a('V-03 vw_viaje_disponibilidad: una reserva vigente ocupa la silla',
     $q$ SELECT mk_reserva('v', 'pas2', 'v3', 50000);
         SELECT mk_detalle('r_v', 'u1', '8001', 50000) $q$,
     $q$ SELECT sillas_libres = 8 - 1 FROM vw_viaje_disponibilidad WHERE viaje_id = fx('v3') $q$);
+  PERFORM a('V-03b vw_viaje_disponibilidad: una reserva vencida sin pago pendiente cuenta como silla libre (RN-RES-09)',
+    $q$ INSERT INTO compra (usuario_id, viaje_id, total) VALUES (fx('pas2'), fx('v3'), 50000);
+        INSERT INTO reserva (compra_id, fecha_expiracion) SELECT max(id), now() - interval '1 minute' FROM compra;
+        INSERT INTO detalle_reserva (reserva_id, silla_viaje_id, pasajero_nombre, pasajero_tipo_documento, pasajero_numero_documento, precio)
+          SELECT max(id), fx('u1'), 'X', 'CC', '8001', 50000 FROM reserva;
+        UPDATE silla_viaje SET estado = 'reservada' WHERE id = fx('u1') $q$,
+    $q$ SELECT sillas_libres = 8 FROM vw_viaje_disponibilidad WHERE viaje_id = fx('v3') $q$);
+  PERFORM a('V-03c vw_viaje_disponibilidad: reserva vencida con pago pendiente en gracia sigue ocupando la silla (RN-RES-10)',
+    $q$ INSERT INTO compra (usuario_id, viaje_id, total) VALUES (fx('pas2'), fx('v3'), 50000);
+        INSERT INTO reserva (compra_id, fecha_expiracion) SELECT max(id), now() - interval '1 minute' FROM compra;
+        INSERT INTO detalle_reserva (reserva_id, silla_viaje_id, pasajero_nombre, pasajero_tipo_documento, pasajero_numero_documento, precio)
+          SELECT max(id), fx('u1'), 'X', 'CC', '8001', 50000 FROM reserva;
+        UPDATE silla_viaje SET estado = 'reservada' WHERE id = fx('u1');
+        INSERT INTO pago (compra_id, referencia_externa, metodo, valor, numero_intento, fecha_expiracion)
+          SELECT max(id), 'REF-V03C', 'pse', 50000, 1, now() + interval '5 minutes' FROM compra $q$,
   PERFORM a('V-04 vw_ocupacion_viaje: v1 con 1 tiquete de 4 sillas = 25 %', NULL,
     $q$ SELECT sillas_total = 4 AND tiquetes_vigentes = 1 AND ocupacion_pct = 25.00
           FROM vw_ocupacion_viaje WHERE viaje_id = fx('v1') $q$);
