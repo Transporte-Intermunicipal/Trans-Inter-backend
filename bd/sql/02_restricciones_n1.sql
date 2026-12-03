@@ -282,6 +282,9 @@ CREATE OR REPLACE FUNCTION fn_tiquete_estado_viaje() RETURNS trigger LANGUAGE pl
 DECLARE
   v_estado text;
 BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.estado IS NOT DISTINCT FROM NEW.estado THEN
+    RETURN NEW;
+  END IF;
   SELECT estado INTO v_estado FROM viaje WHERE id = NEW.viaje_id;
   IF NEW.estado = 'abordado' AND v_estado IS DISTINCT FROM 'programado' THEN
     RAISE EXCEPTION USING ERRCODE = 'TI015',
@@ -294,8 +297,8 @@ BEGIN
   RETURN NEW;
 END $$;
 
-CREATE TRIGGER trg_tiquete_estado_viaje BEFORE UPDATE OF estado ON tiquete
-  FOR EACH ROW WHEN (OLD.estado IS DISTINCT FROM NEW.estado)
+CREATE TRIGGER trg_tiquete_estado_viaje BEFORE INSERT OR UPDATE OF estado ON tiquete
+  FOR EACH ROW WHEN (NEW.estado IN ('abordado','no_presentado'))
   EXECUTE FUNCTION fn_tiquete_estado_viaje();
 
 -- ---------------------------------------------------------------------
@@ -381,7 +384,7 @@ CREATE CONSTRAINT TRIGGER ctrg_detalle_reserva_cupo
   AFTER INSERT ON detalle_reserva
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fn_verificar_reserva();
 
--- RN-RES-03, RN-RES-13, INV-03: de 1 a N tiquetes y estado de la compra derivado de sus tiquetes.
+-- RN-RES-03, RN-RES-13, INV-03, INV-04: de 1 a N tiquetes, pago aprobado y estado de la compra derivado de sus tiquetes.
 CREATE OR REPLACE FUNCTION fn_verificar_compra() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   v_compra bigint;
@@ -403,6 +406,10 @@ BEGIN
       MESSAGE = 'La compra ' || v_compra || ' supera el maximo de tiquetes';
   END IF;
   IF v_estado IN ('pagada','parcialmente_cancelada','cancelada') THEN
+    IF NOT EXISTS (SELECT 1 FROM pago WHERE compra_id = v_compra AND estado = 'aprobado') THEN
+      RAISE EXCEPTION USING ERRCODE = 'TI017',
+        MESSAGE = 'La compra ' || v_compra || ' esta ' || v_estado || ' sin pago aprobado';
+    END IF;
     IF v_total < 1 THEN
       RAISE EXCEPTION USING ERRCODE = 'TI017',
         MESSAGE = 'La compra ' || v_compra || ' esta ' || v_estado || ' sin tiquetes';
@@ -418,6 +425,9 @@ BEGIN
       RAISE EXCEPTION USING ERRCODE = 'TI017',
         MESSAGE = 'La compra ' || v_compra || ' esta ' || v_estado || ' y deberia estar ' || v_esperado;
     END IF;
+  ELSIF v_total > 0 THEN
+    RAISE EXCEPTION USING ERRCODE = 'TI017',
+      MESSAGE = 'La compra ' || v_compra || ' esta ' || v_estado || ' y no puede tener tiquetes';
   END IF;
   RETURN NULL;
 END $$;
