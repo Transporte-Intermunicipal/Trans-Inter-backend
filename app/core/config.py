@@ -1,0 +1,105 @@
+
+from functools import lru_cache
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Configuración central de la aplicación."""
+
+    frontend_url: str = Field(
+        default="http://localhost:5173",
+        validation_alias="FRONTEND_URL",
+    )
+    smtp_host: str = Field(
+        default="localhost",
+        validation_alias="SMTP_HOST",
+    )
+    smtp_port: int = Field(
+        default=1025,
+        validation_alias="SMTP_PORT",
+    )
+    smtp_from: str = Field(
+        default="noreply@transinter.com",
+        validation_alias="SMTP_FROM",
+    )
+
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Base de datos
+    database_url: str = Field(validation_alias="DATABASE_URL")
+
+    # Seguridad y autenticación
+    secret_key: str = Field(validation_alias="SECRET_KEY")
+    algorithm: str = Field(default="HS256", validation_alias="ALGORITHM")
+    access_token_expire_minutes: int = Field(
+        default=30,
+        validation_alias="ACCESS_TOKEN_EXPIRE_MINUTES",
+    )
+
+    # Aplicación
+    environment: str = Field(
+        default="development",
+        validation_alias="ENVIRONMENT",
+    )
+    cors_origins: str = Field(
+        default="http://localhost:5173",
+        validation_alias="CORS_ORIGINS",
+    )
+
+    @model_validator(mode="after")
+    def validate_security_settings(self):
+        """Evita utilizar claves de ejemplo fuera de desarrollo."""
+
+        if self.environment.lower() != "development":
+            placeholders = (
+                "cambia-esto",
+                "change-me",
+                "your-secret",
+                "secret-key",
+            )
+
+            secret = self.secret_key.strip().lower()
+
+            if any(value in secret for value in placeholders):
+                raise ValueError(
+                    "SECRET_KEY debe ser reemplazada por una clave segura "
+                    "fuera del entorno development."
+                )
+
+            if len(self.secret_key) < 32:
+                raise ValueError(
+                    "SECRET_KEY debe tener al menos 32 caracteres "
+                    "fuera del entorno development."
+                )
+
+        if self.access_token_expire_minutes <= 0:
+            raise ValueError(
+                "ACCESS_TOKEN_EXPIRE_MINUTES debe ser mayor que cero."
+            )
+
+        return self
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """Convierte los orígenes CORS separados por comas en una lista."""
+
+        return [
+            origin.strip()
+            for origin in self.cors_origins.split(",")
+            if origin.strip()
+        ]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Devuelve una instancia reutilizable de la configuración."""
+
+    return Settings()
