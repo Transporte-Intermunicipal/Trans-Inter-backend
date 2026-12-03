@@ -1,9 +1,29 @@
 from logging.config import fileConfig
-
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
+import os
+from pathlib import Path
+import sys
 
 from alembic import context
+from sqlalchemy import engine_from_config, pool, text
+
+# Ensure the project root directory (and the 'app' package) is importable
+# when running Alembic commands from any path.
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+# Load environment variables from .env if python-dotenv is installed.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(ROOT_DIR / ".env")
+except ImportError:
+    pass
+
+# Import Base and all models to populate Base.metadata
+# for 'autogenerate' support.
+import app.models  # noqa: F401
+from app.models import Base
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -14,11 +34,17 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+# Override sqlalchemy.url with DATABASE_URL from the environment if present
+# (avoids hardcoding credentials in alembic.ini).
+database_url = os.getenv("DATABASE_URL")
+if database_url:
+    config.set_main_option("sqlalchemy.url", database_url)
+
 # add your model's MetaData object here
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
-target_metadata = None
+target_metadata = Base.metadata
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -44,6 +70,8 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        compare_type=True,
+        compare_server_default=True,
     )
 
     with context.begin_transaction():
@@ -64,8 +92,15 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        # Mandatory UTC timezone (RN-VIA-14 / 04 §2.2)
+        connection.execute(text("SET TIME ZONE 'UTC'"))
+        connection.commit()
+
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection,
+            target_metadata=target_metadata,
+            compare_type=True,
+            compare_server_default=True,
         )
 
         with context.begin_transaction():
