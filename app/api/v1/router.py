@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import alertas, auth, buses, conductores, rutas, terminales
+from app.api.v1.endpoints import auth, rutas, terminales
 
 api_router = APIRouter()
 
