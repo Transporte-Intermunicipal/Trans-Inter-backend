@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
+from app.core.errors import registrar_manejadores_error
 
 
 settings = get_settings()
@@ -13,6 +14,8 @@ app = FastAPI(
     description="API del sistema de transporte Trans Inter",
     version="1.0.0",
 )
+
+registrar_manejadores_error(app)
 
 app.add_middleware(
     CORSMiddleware,
