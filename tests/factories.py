@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -11,6 +12,7 @@ from app.models import (
     Compra,
     Conductor,
     DetalleReserva,
+    DocumentoBus,
     Pago,
     ParadaRuta,
     Reserva,
@@ -22,6 +24,7 @@ from app.models import (
     Usuario,
     Viaje,
 )
+from app.utils.fechas import hoy_bogota
 
 
 def _uid(prefix: str = "") -> str:
@@ -146,6 +149,7 @@ def crear_conductor(db: Session, **datos) -> Conductor:
         "telefono": "3112223344",
         "numero_licencia": f"LIC{ident}",
         "categoria_licencia": "C2",
+        "vencimiento_licencia": hoy_bogota() + timedelta(days=365),
         "vencimiento_licencia": date.today() + timedelta(days=365),
         "estado": "activo",
     }
@@ -154,6 +158,27 @@ def crear_conductor(db: Session, **datos) -> Conductor:
     db.add(conductor)
     db.flush()
     return conductor
+
+
+def crear_documento_bus(
+    db: Session,
+    bus: Bus | None = None,
+    **datos,
+) -> DocumentoBus:
+    if bus is None:
+        bus, _ = crear_bus_con_sillas(db)
+    ident = _uid().upper()
+    valores = {
+        "bus_id": bus.id,
+        "tipo": "soat",
+        "numero": f"DOC-{ident}",
+        "fecha_vencimiento": hoy_bogota() + timedelta(days=180),
+    }
+    valores.update(datos)
+    doc = DocumentoBus(**valores)
+    db.add(doc)
+    db.flush()
+    return doc
 
 
 def crear_viaje(

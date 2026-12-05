@@ -17,3 +17,6 @@ psycopg[binary]>=3.2.0,<4.0.0
 pyjwt>=2.9.0,<3.0.0
 pwdlib[argon2]>=0.2.1,<1.0.0
 python-multipart>=0.0.12,<1.0.0
+
+# Zonas horarias (America/Bogota en Windows y Docker mínimo)
+tzdata>=2024.1

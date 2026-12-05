@@ -332,6 +332,54 @@ Los errores de negocio devuelven `{ "detail": "...", "codigo": "...", "detalles"
 | `PARADAS_INVALIDAS` | `422` | `[ { "posicion": 2, "campo": "minutos_desde_origen", "motivo": "SEPARACION_INSUFICIENTE" } ]` |
 | `VALIDACION` | `422` | — |
 
+## Flota (`buses`, `sillas`, `documentos` y `conductores`)
+
+Módulo administrativo (`administrador`) con respuestas `Cache-Control: no-store`. Todas las comparaciones de fechas de vencimiento y alertas se evalúan en zona horaria `America/Bogota` mediante `app/utils/fechas.py` (`hoy_bogota()`, `fecha_bogota()`).
+
+### Endpoints (`/api/v1/admin`)
+
+| Método y ruta | Descripción |
+|---|---|
+| `GET /admin/buses` | Lista paginada con filtros `estado`, `terminal_actual_id`, `q` |
+| `GET /admin/buses/{id}` | Detalle con capacidad y estado de `soat`, `revision_tecnomecanica`, `tarjeta_operacion` |
+| `POST /admin/buses` | Crea bus y sus `N` sillas `estandar` en una sola transacción (`201`) |
+| `PATCH /admin/buses/{id}` | Edición parcial de `placa` y `modelo` |
+| `PATCH /admin/buses/{id}/estado` | Cambia estado (`activo`, `mantenimiento`, `inactivo`) validando viajes pendientes |
+| `PATCH /admin/buses/{id}/ubicacion` | Corrige `terminal_actual_id` si no hay viajes pendientes |
+| `GET /admin/buses/{id}/sillas` | Sillas físicas ordenadas numéricamente |
+| `GET /admin/buses/{id}/documentos` | Historial de documentos (filtro `tipo`), con `vigente` y `ultimo_de_su_tipo` |
+| `POST /admin/buses/{id}/documentos` | Registra documento o renovación (`201`) |
+| `PATCH /admin/buses/{id}/documentos/{documento_id}` | Corrige `numero` o `fecha_vencimiento` |
+| `GET /admin/conductores` | Lista paginada (filtros `estado`, `q`, `licencia_por_vencer`) |
+| `GET /admin/conductores/{id}` | Detalle con estado y días restantes de licencia |
+| `POST /admin/conductores` | Crea conductor validando `PAR-21` y vigencia de licencia (`201`) |
+| `PATCH /admin/conductores/{id}` | Edición parcial de datos del conductor |
+| `PATCH /admin/conductores/{id}/estado` | Cambia estado (`activo`, `inactivo`, `suspendido`) validando viajes pendientes |
+| `GET /admin/alertas/documentos` | Alertas paginadas de documentos y licencias vencidos o por vencer en `PAR-17` días |
+
+### Códigos de error de Flota
+
+| `codigo` | HTTP | Notas / `detalles` |
+|---|---|---|
+| `BUS_NO_ENCONTRADO` | `404` | — |
+| `BUS_DUPLICADO` | `409` | Placa normalizada duplicada |
+| `BUS_CON_VIAJES_PENDIENTES` | `409` | `{ "viajes_futuros": N, "viajes_en_curso": M }` |
+| `DOCUMENTO_NO_ENCONTRADO` | `404` | — |
+| `DOCUMENTO_VENCIDO` | `422` | Fecha anterior a hoy en Colombia |
+| `DOCUMENTO_DUPLICADO` | `409` | — |
+| `CONDUCTOR_NO_ENCONTRADO` | `404` | — |
+| `CONDUCTOR_DUPLICADO` | `409` | — |
+| `CONDUCTOR_CON_VIAJES_PENDIENTES` | `409` | `{ "viajes_futuros": N, "viajes_en_curso": M }` |
+| `CATEGORIA_NO_HABILITADA` | `422` | `{ "habilitadas": ["C2", "C3"] }` (`PAR-21`) |
+| `LICENCIA_VENCIDA` | `422` | — |
+
+### Vigencia y funciones reutilizables (`app/services/vigencia.py`)
+
+- Un documento o licencia está **vigente** hasta `hasta` si `fecha_vencimiento >= fecha_bogota(hasta)` (el día exacto de vencimiento sigue siendo válido).
+- Estado de documento/licencia frente a `PAR-17` (`documentos_alerta_dias`): `sin_registro`, `vigente` (`> PAR-17` días), `por_vencer` (`0..PAR-17` días), `vencido` (`< 0` días).
+- `bus_documentos_vigentes(db, bus_id, hasta)`: comprueba el documento más reciente de cada uno de los tres tipos (`SIN_REGISTRO` / `VENCIDO`).
+- `conductor_apto(db, conductor_id, hasta)`: comprueba estado `activo`, licencia vigente y categoría en `PAR-21` (`INACTIVO`, `SUSPENDIDO`, `LICENCIA_VENCIDA`, `CATEGORIA_NO_HABILITADA`).
+
 ## Pruebas automáticas
 
 Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):
