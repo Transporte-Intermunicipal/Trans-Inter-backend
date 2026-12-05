@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,28 +13,55 @@ from app.core.security import hash_password
 from app.main import app
 from app.models import ParametroSistema, Usuario
 
-
 settings = get_settings()
 database_url = make_url(settings.database_url)
 
-assert database_url.database == "trans_inter", (
-    "La base principal no es trans_inter. Se cancela la configuración."
+if settings.test_database_url:
+    TEST_DATABASE_URL = make_url(settings.test_database_url)
+else:
+    assert database_url.database == "trans_inter", (
+        "La base principal no es trans_inter. Se cancela la configuración."
+    )
+    TEST_DATABASE_URL = database_url.set(database="trans_inter_test")
+
+assert TEST_DATABASE_URL.database == "trans_inter_test", (
+    "TEST_DATABASE_URL debe apuntar a trans_inter_test."
 )
 
-TEST_DATABASE_URL = database_url.set(database="trans_inter_test")
-assert TEST_DATABASE_URL.database == "trans_inter_test"
+TEST_DATABASE_URL_APP = (
+    make_url(settings.test_database_url_app)
+    if settings.test_database_url_app
+    else None
+)
+if TEST_DATABASE_URL_APP is not None:
+    assert TEST_DATABASE_URL_APP.database == "trans_inter_test", (
+        "TEST_DATABASE_URL_APP debe apuntar a trans_inter_test."
+    )
 
 
 @pytest.fixture(scope="session")
 def engine():
+    """Motor dueño de trans_inter_test para esquema, semillas y limpieza."""
     test_engine = create_engine(TEST_DATABASE_URL, pool_pre_ping=True)
     yield test_engine
     test_engine.dispose()
 
 
+@pytest.fixture(scope="session")
+def app_engine(engine):
+    """Motor de aplicación (trans_inter_app si está configurado; sino dueño)."""
+    if TEST_DATABASE_URL_APP is None:
+        yield engine
+        return
+
+    restricted_engine = create_engine(TEST_DATABASE_URL_APP, pool_pre_ping=True)
+    yield restricted_engine
+    restricted_engine.dispose()
+
+
 @pytest.fixture
-def db(engine):
-    connection = engine.connect()
+def db(app_engine):
+    connection = app_engine.connect()
     transaction = connection.begin()
     session = Session(
         bind=connection,
@@ -51,16 +78,7 @@ def db(engine):
         connection.close()
 
 
-@pytest.fixture
-def security_parameters(db):
-    parameters = {
-        "password_longitud_min": "8",
-        "login_intentos_max": "5",
-        "login_bloqueo_min": "15",
-        "token_acceso_min": "30",
-        "token_recuperacion_min": "30",
-    }
-
+def _asegurar_parametros(db: Session, parameters: dict[str, str]) -> dict[str, str]:
     for clave, valor in parameters.items():
         parametro = db.get(ParametroSistema, clave)
 
@@ -82,6 +100,24 @@ def security_parameters(db):
 
 
 @pytest.fixture
+def security_parameters(db):
+    parameters = {
+        "password_longitud_min": "8",
+        "login_intentos_max": "5",
+        "login_bloqueo_min": "15",
+        "token_acceso_min": "30",
+        "token_recuperacion_min": "30",
+    }
+    return _asegurar_parametros(db, parameters)
+
+
+@pytest.fixture
+def catalogo_parameters(db):
+    """Garantiza parada_duracion_min = 20 (PAR-20) dentro de la transacción."""
+    return _asegurar_parametros(db, {"parada_duracion_min": "20"})
+
+
+@pytest.fixture
 def correos_enviados(monkeypatch):
     enviados = []
 
@@ -99,7 +135,7 @@ def correos_enviados(monkeypatch):
 
 
 @pytest.fixture
-def client(db, security_parameters, correos_enviados):
+def client(db, security_parameters, catalogo_parameters, correos_enviados):
     def override_get_db():
         yield db
 
@@ -128,7 +164,7 @@ def crear_usuario(db, security_parameters):
             "intentos_fallidos": 0,
             "bloqueado_hasta": None,
             "ultimo_login_en": None,
-            "terminos_aceptados_en": datetime.now(timezone.utc),
+            "terminos_aceptados_en": datetime.now(UTC),
         }
         valores.update(datos)
 
