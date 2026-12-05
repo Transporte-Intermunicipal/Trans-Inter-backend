@@ -254,6 +254,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'trans_inter_app') THEN
     GRANT USAGE ON SCHEMA public TO trans_inter_app;
     GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO trans_inter_app;
+    GRANT DELETE ON parada_ruta TO trans_inter_app;
     REVOKE UPDATE ON auditoria FROM trans_inter_app;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE ON TABLES TO trans_inter_app;
   ELSE

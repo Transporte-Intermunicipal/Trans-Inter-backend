@@ -35,6 +35,14 @@ class Settings(BaseSettings):
 
     # Base de datos
     database_url: str = Field(validation_alias="DATABASE_URL")
+    test_database_url: str | None = Field(
+        default=None,
+        validation_alias="TEST_DATABASE_URL",
+    )
+    test_database_url_app: str | None = Field(
+        default=None,
+        validation_alias="TEST_DATABASE_URL_APP",
+    )
 
     # Seguridad y autenticación
     secret_key: str = Field(validation_alias="SECRET_KEY")

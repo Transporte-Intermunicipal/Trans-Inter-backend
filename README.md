@@ -259,6 +259,87 @@ Para mantener la calidad y consistencia del código, todos los colaboradores deb
 - No subas archivos `.env`, contraseñas, tokens ni credenciales reales.
 - Documenta los nuevos endpoints y funcionalidades cuando corresponda.
 
+## Catálogo (`terminales`, `rutas` y `paradas`)
+
+Módulo `N1` montado bajo el prefijo `/api/v1`. Las rutas públicas solo exponen registros en estado `activa` (`Cache-Control: public, max-age=60`) y las de administración requieren el rol `administrador` (`Cache-Control: no-store`).
+
+### Endpoints públicos
+
+| Método y ruta | Descripción |
+|---|---|
+| `GET /api/v1/terminales` | Lista terminales activas paginadas (`pagina`, `tamano`, filtros `ciudad`, `q`) |
+| `GET /api/v1/terminales/{id}` | Detalle de una terminal activa (`404` si no existe o está inactiva) |
+| `GET /api/v1/rutas` | Lista rutas activas cuyas terminales también estén activas (filtros `origen_id`, `destino_id`) |
+| `GET /api/v1/rutas/origenes` | Terminales activas que son origen de al menos una ruta activa |
+| `GET /api/v1/rutas/destinos?origen_id=` | Terminales activas alcanzables desde `origen_id` |
+| `GET /api/v1/rutas/{id}` | Detalle de ruta activa con paradas ordenadas y `duracion_min` (`PAR-20`) |
+
+### Endpoints de administración (`administrador`)
+
+| Método y ruta | Descripción |
+|---|---|
+| `GET /api/v1/admin/terminales` | Lista todas las terminales (`estado`, `ciudad`, `q`) |
+| `GET /api/v1/admin/terminales/{id}` | Detalle de terminal (activa o inactiva) |
+| `POST /api/v1/admin/terminales` | Crea terminal en estado `activa` (`201`) |
+| `PATCH /api/v1/admin/terminales/{id}` | Edición parcial de nombre, ciudad, departamento o dirección |
+| `PATCH /api/v1/admin/terminales/{id}/estado` | Activa o desactiva la terminal validando dependencias |
+| `GET /api/v1/admin/rutas` | Lista todas las rutas (`estado`, `origen_id`, `destino_id`) |
+| `GET /api/v1/admin/rutas/{id}` | Detalle de ruta con paradas (activa o inactiva) |
+| `POST /api/v1/admin/rutas` | Crea ruta en estado `activa` con precio entero en COP (`201`) |
+| `PATCH /api/v1/admin/rutas/{id}` | Edición parcial de `distancia_km`, `duracion_estimada_min` y `precio` |
+| `PATCH /api/v1/admin/rutas/{id}/estado` | Activa o desactiva la ruta validando terminales y viajes futuros |
+| `PUT /api/v1/admin/rutas/{id}/paradas` | Reemplaza atómicamente la lista completa de paradas |
+
+### Ejemplo de `PUT /api/v1/admin/rutas/{id}/paradas`
+
+El servidor asigna `orden` según la posición en la lista (`1, 2, ...`). Enviar `"paradas": []` elimina todas las paradas.
+
+```json
+{
+  "paradas": [
+    {
+      "tipo": "planilla",
+      "nombre": "Terminal de Bucaramanga",
+      "terminal_id": 2,
+      "minutos_desde_origen": 180
+    },
+    {
+      "tipo": "descanso",
+      "nombre": "Restaurante El Camino, km 40",
+      "terminal_id": null,
+      "minutos_desde_origen": 300
+    }
+  ]
+}
+```
+
+### Códigos de error y formato `detalles`
+
+Los errores de negocio devuelven `{ "detail": "...", "codigo": "...", "detalles": ... }` (el campo `detalles` es opcional):
+
+| `codigo` | HTTP | `detalles` |
+|---|---|---|
+| `TERMINAL_NO_ENCONTRADA` | `404` / `422` | — |
+| `TERMINAL_DUPLICADA` | `409` | — |
+| `TERMINAL_CON_VIAJES_FUTUROS` | `409` | `{ "viajes_futuros": 3 }` |
+| `TERMINAL_CON_RUTAS_ACTIVAS` | `409` | `{ "rutas_activas": 2 }` |
+| `TERMINAL_INACTIVA` | `422` / `409` | — |
+| `RUTA_NO_ENCONTRADA` | `404` | — |
+| `RUTA_DUPLICADA` | `409` | — |
+| `RUTA_TERMINAL_IGUAL` | `422` | — |
+| `RUTA_CON_VIAJES_FUTUROS` | `409` | `{ "viajes_futuros": 5, "con_ventas": 2, "con_reservas_activas": 1 }` |
+| `DURACION_INCOMPATIBLE_PARADAS` | `422` | `{ "duracion_minima_min": 321 }` |
+| `PARADAS_INVALIDAS` | `422` | `[ { "posicion": 2, "campo": "minutos_desde_origen", "motivo": "SEPARACION_INSUFICIENTE" } ]` |
+| `VALIDACION` | `422` | — |
+
+## Pruebas automáticas
+
+Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):
+
+```bash
+python -m pytest -v
+```
+
 ## Relación con los demás repositorios
 
 | Repositorio | Responsabilidad |
