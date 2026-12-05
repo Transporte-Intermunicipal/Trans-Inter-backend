@@ -259,6 +259,135 @@ Para mantener la calidad y consistencia del código, todos los colaboradores deb
 - No subas archivos `.env`, contraseñas, tokens ni credenciales reales.
 - Documenta los nuevos endpoints y funcionalidades cuando corresponda.
 
+## Catálogo (`terminales`, `rutas` y `paradas`)
+
+Módulo `N1` montado bajo el prefijo `/api/v1`. Las rutas públicas solo exponen registros en estado `activa` (`Cache-Control: public, max-age=60`) y las de administración requieren el rol `administrador` (`Cache-Control: no-store`).
+
+### Endpoints públicos
+
+| Método y ruta | Descripción |
+|---|---|
+| `GET /api/v1/terminales` | Lista terminales activas paginadas (`pagina`, `tamano`, filtros `ciudad`, `q`) |
+| `GET /api/v1/terminales/{id}` | Detalle de una terminal activa (`404` si no existe o está inactiva) |
+| `GET /api/v1/rutas` | Lista rutas activas cuyas terminales también estén activas (filtros `origen_id`, `destino_id`) |
+| `GET /api/v1/rutas/origenes` | Terminales activas que son origen de al menos una ruta activa |
+| `GET /api/v1/rutas/destinos?origen_id=` | Terminales activas alcanzables desde `origen_id` |
+| `GET /api/v1/rutas/{id}` | Detalle de ruta activa con paradas ordenadas y `duracion_min` (`PAR-20`) |
+
+### Endpoints de administración (`administrador`)
+
+| Método y ruta | Descripción |
+|---|---|
+| `GET /api/v1/admin/terminales` | Lista todas las terminales (`estado`, `ciudad`, `q`) |
+| `GET /api/v1/admin/terminales/{id}` | Detalle de terminal (activa o inactiva) |
+| `POST /api/v1/admin/terminales` | Crea terminal en estado `activa` (`201`) |
+| `PATCH /api/v1/admin/terminales/{id}` | Edición parcial de nombre, ciudad, departamento o dirección |
+| `PATCH /api/v1/admin/terminales/{id}/estado` | Activa o desactiva la terminal validando dependencias |
+| `GET /api/v1/admin/rutas` | Lista todas las rutas (`estado`, `origen_id`, `destino_id`) |
+| `GET /api/v1/admin/rutas/{id}` | Detalle de ruta con paradas (activa o inactiva) |
+| `POST /api/v1/admin/rutas` | Crea ruta en estado `activa` con precio entero en COP (`201`) |
+| `PATCH /api/v1/admin/rutas/{id}` | Edición parcial de `distancia_km`, `duracion_estimada_min` y `precio` |
+| `PATCH /api/v1/admin/rutas/{id}/estado` | Activa o desactiva la ruta validando terminales y viajes futuros |
+| `PUT /api/v1/admin/rutas/{id}/paradas` | Reemplaza atómicamente la lista completa de paradas |
+
+### Ejemplo de `PUT /api/v1/admin/rutas/{id}/paradas`
+
+El servidor asigna `orden` según la posición en la lista (`1, 2, ...`). Enviar `"paradas": []` elimina todas las paradas.
+
+```json
+{
+  "paradas": [
+    {
+      "tipo": "planilla",
+      "nombre": "Terminal de Bucaramanga",
+      "terminal_id": 2,
+      "minutos_desde_origen": 180
+    },
+    {
+      "tipo": "descanso",
+      "nombre": "Restaurante El Camino, km 40",
+      "terminal_id": null,
+      "minutos_desde_origen": 300
+    }
+  ]
+}
+```
+
+### Códigos de error y formato `detalles`
+
+Los errores de negocio devuelven `{ "detail": "...", "codigo": "...", "detalles": ... }` (el campo `detalles` es opcional):
+
+| `codigo` | HTTP | `detalles` |
+|---|---|---|
+| `TERMINAL_NO_ENCONTRADA` | `404` / `422` | — |
+| `TERMINAL_DUPLICADA` | `409` | — |
+| `TERMINAL_CON_VIAJES_FUTUROS` | `409` | `{ "viajes_futuros": 3 }` |
+| `TERMINAL_CON_RUTAS_ACTIVAS` | `409` | `{ "rutas_activas": 2 }` |
+| `TERMINAL_INACTIVA` | `422` / `409` | — |
+| `RUTA_NO_ENCONTRADA` | `404` | — |
+| `RUTA_DUPLICADA` | `409` | — |
+| `RUTA_TERMINAL_IGUAL` | `422` | — |
+| `RUTA_CON_VIAJES_FUTUROS` | `409` | `{ "viajes_futuros": 5, "con_ventas": 2, "con_reservas_activas": 1 }` |
+| `DURACION_INCOMPATIBLE_PARADAS` | `422` | `{ "duracion_minima_min": 321 }` |
+| `PARADAS_INVALIDAS` | `422` | `[ { "posicion": 2, "campo": "minutos_desde_origen", "motivo": "SEPARACION_INSUFICIENTE" } ]` |
+| `VALIDACION` | `422` | — |
+
+## Flota (`buses`, `sillas`, `documentos` y `conductores`)
+
+Módulo administrativo (`administrador`) con respuestas `Cache-Control: no-store`. Todas las comparaciones de fechas de vencimiento y alertas se evalúan en zona horaria `America/Bogota` mediante `app/utils/fechas.py` (`hoy_bogota()`, `fecha_bogota()`).
+
+### Endpoints (`/api/v1/admin`)
+
+| Método y ruta | Descripción |
+|---|---|
+| `GET /admin/buses` | Lista paginada con filtros `estado`, `terminal_actual_id`, `q` |
+| `GET /admin/buses/{id}` | Detalle con capacidad y estado de `soat`, `revision_tecnomecanica`, `tarjeta_operacion` |
+| `POST /admin/buses` | Crea bus y sus `N` sillas `estandar` en una sola transacción (`201`) |
+| `PATCH /admin/buses/{id}` | Edición parcial de `placa` y `modelo` |
+| `PATCH /admin/buses/{id}/estado` | Cambia estado (`activo`, `mantenimiento`, `inactivo`) validando viajes pendientes |
+| `PATCH /admin/buses/{id}/ubicacion` | Corrige `terminal_actual_id` si no hay viajes pendientes |
+| `GET /admin/buses/{id}/sillas` | Sillas físicas ordenadas numéricamente |
+| `GET /admin/buses/{id}/documentos` | Historial de documentos (filtro `tipo`), con `vigente` y `ultimo_de_su_tipo` |
+| `POST /admin/buses/{id}/documentos` | Registra documento o renovación (`201`) |
+| `PATCH /admin/buses/{id}/documentos/{documento_id}` | Corrige `numero` o `fecha_vencimiento` |
+| `GET /admin/conductores` | Lista paginada (filtros `estado`, `q`, `licencia_por_vencer`) |
+| `GET /admin/conductores/{id}` | Detalle con estado y días restantes de licencia |
+| `POST /admin/conductores` | Crea conductor validando `PAR-21` y vigencia de licencia (`201`) |
+| `PATCH /admin/conductores/{id}` | Edición parcial de datos del conductor |
+| `PATCH /admin/conductores/{id}/estado` | Cambia estado (`activo`, `inactivo`, `suspendido`) validando viajes pendientes |
+| `GET /admin/alertas/documentos` | Alertas paginadas de documentos y licencias vencidos o por vencer en `PAR-17` días |
+
+### Códigos de error de Flota
+
+| `codigo` | HTTP | Notas / `detalles` |
+|---|---|---|
+| `BUS_NO_ENCONTRADO` | `404` | — |
+| `BUS_DUPLICADO` | `409` | Placa normalizada duplicada |
+| `BUS_CON_VIAJES_PENDIENTES` | `409` | `{ "viajes_futuros": N, "viajes_en_curso": M }` |
+| `DOCUMENTO_NO_ENCONTRADO` | `404` | — |
+| `DOCUMENTO_VENCIDO` | `422` | Fecha anterior a hoy en Colombia |
+| `DOCUMENTO_DUPLICADO` | `409` | — |
+| `CONDUCTOR_NO_ENCONTRADO` | `404` | — |
+| `CONDUCTOR_DUPLICADO` | `409` | — |
+| `CONDUCTOR_CON_VIAJES_PENDIENTES` | `409` | `{ "viajes_futuros": N, "viajes_en_curso": M }` |
+| `CATEGORIA_NO_HABILITADA` | `422` | `{ "habilitadas": ["C2", "C3"] }` (`PAR-21`) |
+| `LICENCIA_VENCIDA` | `422` | — |
+
+### Vigencia y funciones reutilizables (`app/services/vigencia.py`)
+
+- Un documento o licencia está **vigente** hasta `hasta` si `fecha_vencimiento >= fecha_bogota(hasta)` (el día exacto de vencimiento sigue siendo válido).
+- Estado de documento/licencia frente a `PAR-17` (`documentos_alerta_dias`): `sin_registro`, `vigente` (`> PAR-17` días), `por_vencer` (`0..PAR-17` días), `vencido` (`< 0` días).
+- `bus_documentos_vigentes(db, bus_id, hasta)`: comprueba el documento más reciente de cada uno de los tres tipos (`SIN_REGISTRO` / `VENCIDO`).
+- `conductor_apto(db, conductor_id, hasta)`: comprueba estado `activo`, licencia vigente y categoría en `PAR-21` (`INACTIVO`, `SUSPENDIDO`, `LICENCIA_VENCIDA`, `CATEGORIA_NO_HABILITADA`).
+
+## Pruebas automáticas
+
+Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):
+
+```bash
+python -m pytest -v
+```
+
 ## Relación con los demás repositorios
 
 | Repositorio | Responsabilidad |
