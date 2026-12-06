@@ -13,6 +13,7 @@ from app.schemas.flota import (
     ConductorUpdate,
     LicenciaEstadoOut,
 )
+from app.services.auditoria_service import registrar_auditoria
 from app.services.catalogo_validaciones import normalizar_texto
 from app.services.flota_validaciones import categoria_habilitada, estado_documento
 from app.services.parametros import obtener_parametro
@@ -169,6 +170,7 @@ def crear_conductor(
     datos: ConductorIn,
     *,
     hoy: date | None = None,
+    actor_id: int | None = None,
 ) -> ConductorDetalleOut:
     """Registra un conductor validando categoría PAR-21 y licencia vigente."""
     if hoy is None:
@@ -196,6 +198,16 @@ def crear_conductor(
     )
     try:
         db.add(conductor)
+        db.flush()
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="conductor",
+            entidad_id=int(conductor.id),
+            accion="crear_conductor",
+            valores_nuevos={"nombre": conductor.nombre, "estado": conductor.estado},
+        )
         db.commit()
         db.refresh(conductor)
     except IntegrityError as error:
@@ -211,6 +223,7 @@ def editar_conductor(
     datos: ConductorUpdate,
     *,
     hoy: date | None = None,
+    actor_id: int | None = None,
 ) -> ConductorDetalleOut:
     """Edita parcialmente los datos de un conductor."""
     if hoy is None:
@@ -257,6 +270,10 @@ def editar_conductor(
             excluir_id=conductor.id,
         )
 
+    anteriores = {
+        "nombre": conductor.nombre,
+        "categoria_licencia": conductor.categoria_licencia,
+    }
     if datos.tipo_documento is not None:
         conductor.tipo_documento = datos.tipo_documento
     if datos.numero_documento is not None:
@@ -273,6 +290,19 @@ def editar_conductor(
         conductor.vencimiento_licencia = datos.vencimiento_licencia
 
     try:
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="conductor",
+            entidad_id=int(conductor.id),
+            accion="editar_conductor",
+            valores_anteriores=anteriores,
+            valores_nuevos={
+                "nombre": conductor.nombre,
+                "categoria_licencia": conductor.categoria_licencia,
+            },
+        )
         db.commit()
         db.refresh(conductor)
     except IntegrityError as error:
@@ -288,6 +318,7 @@ def cambiar_estado_conductor(
     nuevo_estado: str,
     *,
     hoy: date | None = None,
+    actor_id: int | None = None,
 ) -> ConductorDetalleOut:
     """Cambia el estado del conductor protegiendo viajes pendientes."""
     conductor = db.scalar(
@@ -331,7 +362,18 @@ def cambiar_estado_conductor(
                         "viajes_en_curso": int(viajes_en_curso),
                     },
                 )
+        estado_anterior = conductor.estado
         conductor.estado = nuevo_estado
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="conductor",
+            entidad_id=int(conductor.id),
+            accion="cambiar_estado_conductor",
+            valores_anteriores={"estado": estado_anterior},
+            valores_nuevos={"estado": nuevo_estado},
+        )
         db.commit()
         db.refresh(conductor)
 

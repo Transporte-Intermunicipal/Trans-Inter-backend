@@ -22,6 +22,7 @@ from app.schemas.catalogo import (
     RutaUpdate,
     TerminalResumen,
 )
+from app.services.auditoria_service import registrar_auditoria
 from app.services.catalogo_validaciones import (
     duracion_minima_para_paradas,
     normalizar_texto,
@@ -315,7 +316,12 @@ def _bloquear_terminales_ruta(
     return origen, destino
 
 
-def crear_ruta(db: Session, datos: RutaIn) -> RutaOut:
+def crear_ruta(
+    db: Session,
+    datos: RutaIn,
+    *,
+    actor_id: int | None = None,
+) -> RutaOut:
     """Crea una ruta activa validando terminales y unicidad direccional."""
     if datos.terminal_origen_id == datos.terminal_destino_id:
         raise ErrorNegocio(
@@ -342,6 +348,21 @@ def crear_ruta(db: Session, datos: RutaIn) -> RutaOut:
     )
     try:
         db.add(ruta)
+        db.flush()
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="ruta",
+            entidad_id=int(ruta.id),
+            accion="crear_ruta",
+            valores_nuevos={
+                "terminal_origen_id": int(ruta.terminal_origen_id),
+                "terminal_destino_id": int(ruta.terminal_destino_id),
+                "precio": int(ruta.precio),
+                "estado": ruta.estado,
+            },
+        )
         db.commit()
         db.refresh(ruta)
         return _construir_ruta_out(ruta, origen, destino, 0)
@@ -350,7 +371,13 @@ def crear_ruta(db: Session, datos: RutaIn) -> RutaOut:
         raise _traducir_error_integridad_ruta(error) from error
 
 
-def editar_ruta(db: Session, ruta_id: int, datos: RutaUpdate) -> RutaOut:
+def editar_ruta(
+    db: Session,
+    ruta_id: int,
+    datos: RutaUpdate,
+    *,
+    actor_id: int | None = None,
+) -> RutaOut:
     """Edita parcialmente distancia, duración y/o precio de una ruta."""
     ruta = db.scalar(
         select(Ruta).where(Ruta.id == ruta_id).with_for_update()
@@ -381,6 +408,11 @@ def editar_ruta(db: Session, ruta_id: int, datos: RutaUpdate) -> RutaOut:
                     detalles={"duracion_minima_min": duracion_minima},
                 )
 
+    anteriores = {
+        "distancia_km": float(ruta.distancia_km),
+        "duracion_estimada_min": int(ruta.duracion_estimada_min),
+        "precio": int(ruta.precio),
+    }
     if datos.distancia_km is not None:
         ruta.distancia_km = datos.distancia_km
     if datos.duracion_estimada_min is not None:
@@ -388,7 +420,26 @@ def editar_ruta(db: Session, ruta_id: int, datos: RutaUpdate) -> RutaOut:
     if datos.precio is not None:
         ruta.precio = datos.precio
 
+    accion = (
+        "actualizar_precio"
+        if datos.precio is not None and int(ruta.precio) != anteriores["precio"]
+        else "editar_ruta"
+    )
     try:
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="ruta",
+            entidad_id=int(ruta.id),
+            accion=accion,
+            valores_anteriores=anteriores,
+            valores_nuevos={
+                "distancia_km": float(ruta.distancia_km),
+                "duracion_estimada_min": int(ruta.duracion_estimada_min),
+                "precio": int(ruta.precio),
+            },
+        )
         db.commit()
         db.refresh(ruta)
     except IntegrityError as error:
@@ -452,6 +503,16 @@ def cambiar_estado_ruta(
                     status=409,
                 )
             ruta.estado = "activa"
+            registrar_auditoria(
+                db,
+                actor_tipo="usuario" if actor_id is not None else "sistema",
+                usuario_id=actor_id,
+                entidad="ruta",
+                entidad_id=int(ruta.id),
+                accion="cambiar_estado_ruta",
+                valores_anteriores={"estado": "inactiva"},
+                valores_nuevos={"estado": "activa"},
+            )
             try:
                 db.commit()
                 db.refresh(ruta)
@@ -546,6 +607,16 @@ def cambiar_estado_ruta(
                 viaje_futuro.cancelado_en = ahora
 
         ruta.estado = "inactiva"
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="ruta",
+            entidad_id=int(ruta.id),
+            accion="cambiar_estado_ruta",
+            valores_anteriores={"estado": "activa"},
+            valores_nuevos={"estado": "inactiva"},
+        )
         db.commit()
         db.refresh(ruta)
 

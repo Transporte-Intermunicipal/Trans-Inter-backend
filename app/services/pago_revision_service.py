@@ -22,6 +22,7 @@ from app.schemas.pagos import (
     PagoRevisionOut,
     WebhookResultadoOut,
 )
+from app.services.auditoria_service import registrar_auditoria
 from app.services.pago_service import (
     aplicar_aprobacion_e2,
     aplicar_reembolso_pago_tardio_e8,
@@ -247,6 +248,7 @@ def validar_pago(
     pago_id: int,
     *,
     observacion: str,
+    actor_id: int | None = None,
     session_factory: Callable[[], Session] | None = None,
     ahora: datetime | None = None,
 ) -> WebhookResultadoOut:
@@ -287,6 +289,7 @@ def validar_pago(
                 monto_decimal=monto_decimal,
                 instante_actual=instante_actual,
                 respuesta_limpia=respuesta_act,
+                actor_id=actor_id,
             )
             return WebhookResultadoOut(
                 procesado=True,
@@ -303,6 +306,7 @@ def validar_pago(
             monto_decimal=monto_decimal,
             instante_actual=instante_actual,
             respuesta_limpia=respuesta_act,
+            actor_id=actor_id,
         )
         return WebhookResultadoOut(
             procesado=True,
@@ -321,6 +325,7 @@ def descartar_pago(
     pago_id: int,
     *,
     observacion: str,
+    actor_id: int | None = None,
     session_factory: Callable[[], Session] | None = None,
     ahora: datetime | None = None,
 ) -> WebhookResultadoOut:
@@ -347,6 +352,20 @@ def descartar_pago(
         )
         ses.flush()
 
+        actor_tipo = "usuario" if actor_id is not None else "sistema"
+        registrar_auditoria(
+            ses,
+            actor_tipo=actor_tipo,
+            usuario_id=actor_id,
+            entidad="pago",
+            entidad_id=int(pago.id),
+            accion="descartar_pago",
+            valores_anteriores={"estado": "en_revision"},
+            valores_nuevos={"estado": "rechazado", "observacion": observacion},
+            creado_en=instante_actual,
+            flush=False,
+        )
+
         reemb_id: int | None = None
         if pago.monto_pasarela is not None and Decimal(pago.monto_pasarela) > 0:
             reembolso = Reembolso(
@@ -360,6 +379,16 @@ def descartar_pago(
             ses.add(reembolso)
             ses.flush()
             reemb_id = int(reembolso.id)
+            registrar_auditoria(
+                ses,
+                actor_tipo=actor_tipo,
+                usuario_id=actor_id,
+                entidad="reembolso",
+                entidad_id=reemb_id,
+                accion="crear_reembolso",
+                valores_nuevos={"estado": "pendiente", "motivo": "monto_inconsistente"},
+                creado_en=instante_actual,
+            )
 
         return WebhookResultadoOut(
             procesado=True,

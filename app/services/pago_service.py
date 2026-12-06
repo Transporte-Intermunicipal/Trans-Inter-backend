@@ -17,7 +17,9 @@ from app.models import (
     Pago,
     Reembolso,
     Reserva,
+    Ruta,
     SillaViaje,
+    Terminal,
     Tiquete,
     Usuario,
     Viaje,
@@ -28,6 +30,8 @@ from app.schemas.pagos import (
     WebhookPasarelaIn,
     WebhookResultadoOut,
 )
+from app.services.auditoria_service import registrar_auditoria
+from app.services.notificacion_service import encolar_notificacion
 from app.services.pago_validaciones import (
     calcular_expiracion_pago,
     generar_codigo_tiquete,
@@ -94,8 +98,11 @@ def aplicar_aprobacion_e2(
     monto_decimal: Decimal,
     instante_actual: datetime,
     respuesta_limpia: dict[str, Any] | None = None,
+    actor_id: int | None = None,
 ) -> int:
-    """Aplica E2: aprueba pago, confirma reserva, ocupa sillas y emite tiquetes."""
+    """Aplica E2: aprueba pago, confirma reserva, ocupa sillas, emite tiquetes y notifica."""
+    estado_pago_prev = pago.estado
+    estado_compra_prev = compra.estado
     pago.estado = "aprobado"
     pago.monto_pasarela = monto_decimal
     if pago.fecha_pago is None:
@@ -114,17 +121,19 @@ def aplicar_aprobacion_e2(
     reserva.motivo_cierre = None
     reserva.cerrada_en = instante_actual
 
-    emitidos = 0
+    codigos_emitidos: list[str] = []
+    tiquetes_creados: list[Tiquete] = []
     for detalle in detalles:
         detalle.activo = False
         silla = sillas_map.get(int(detalle.silla_viaje_id))
         if silla is not None and silla.estado != "ocupada":
             silla.estado = "ocupada"
+        codigo = generar_codigo_tiquete()
         tiquete = Tiquete(
             compra_id=compra.id,
             viaje_id=compra.viaje_id,
             silla_viaje_id=detalle.silla_viaje_id,
-            codigo=generar_codigo_tiquete(),
+            codigo=codigo,
             pasajero_nombre=detalle.pasajero_nombre,
             pasajero_tipo_documento=detalle.pasajero_tipo_documento,
             pasajero_numero_documento=detalle.pasajero_numero_documento,
@@ -132,12 +141,78 @@ def aplicar_aprobacion_e2(
             estado="emitido",
         )
         ses.add(tiquete)
-        emitidos += 1
+        tiquetes_creados.append(tiquete)
+        codigos_emitidos.append(codigo)
 
     compra.estado = "pagada"
     compra.pagada_en = instante_actual
     ses.flush()
-    return emitidos
+
+    actor_tipo = "usuario" if actor_id is not None else "pasarela"
+    registrar_auditoria(
+        ses,
+        actor_tipo=actor_tipo,
+        usuario_id=actor_id,
+        entidad="pago",
+        entidad_id=int(pago.id),
+        accion="aprobar_pago",
+        valores_anteriores={"estado": estado_pago_prev},
+        valores_nuevos={"estado": "aprobado", "monto_pasarela": str(monto_decimal)},
+        creado_en=instante_actual,
+        flush=False,
+    )
+    registrar_auditoria(
+        ses,
+        actor_tipo=actor_tipo,
+        usuario_id=actor_id,
+        entidad="compra",
+        entidad_id=int(compra.id),
+        accion="pagar_compra",
+        valores_anteriores={"estado": estado_compra_prev},
+        valores_nuevos={"estado": "pagada"},
+        creado_en=instante_actual,
+        flush=False,
+    )
+    for tiquete in tiquetes_creados:
+        registrar_auditoria(
+            ses,
+            actor_tipo=actor_tipo,
+            usuario_id=actor_id,
+            entidad="tiquete",
+            entidad_id=int(tiquete.id),
+            accion="emitir_tiquete",
+            valores_nuevos={"estado": "emitido", "viaje_id": int(compra.viaje_id)},
+            creado_en=instante_actual,
+            flush=False,
+        )
+
+    usuario_comp = ses.get(Usuario, compra.usuario_id)
+    if usuario_comp is not None:
+        viaje_comp = ses.get(Viaje, compra.viaje_id)
+        ruta_texto = f"Viaje #{compra.viaje_id}"
+        if viaje_comp is not None:
+            ruta_comp = ses.get(Ruta, viaje_comp.ruta_id)
+            if ruta_comp is not None:
+                origen = ses.get(Terminal, ruta_comp.terminal_origen_id)
+                destino = ses.get(Terminal, ruta_comp.terminal_destino_id)
+                if origen is not None and destino is not None:
+                    ruta_texto = f"{origen.ciudad} - {destino.ciudad}"
+        encolar_notificacion(
+            ses,
+            tipo="compra_confirmada",
+            destinatario=usuario_comp.correo,
+            usuario_id=int(usuario_comp.id),
+            carga={
+                "nombre": usuario_comp.nombre,
+                "compra_id": int(compra.id),
+                "total": int(compra.total),
+                "ruta": ruta_texto,
+                "codigos_tiquete": codigos_emitidos,
+            },
+        )
+
+    ses.flush()
+    return len(codigos_emitidos)
 
 
 def aplicar_reembolso_pago_tardio_e8(
@@ -147,8 +222,10 @@ def aplicar_reembolso_pago_tardio_e8(
     monto_decimal: Decimal,
     instante_actual: datetime,
     respuesta_limpia: dict[str, Any] | None = None,
+    actor_id: int | None = None,
 ) -> int:
     """Aplica E8: aprueba pago tardío y genera reembolso pendiente sin tocar la compra."""
+    estado_pago_prev = pago.estado
     pago.estado = "aprobado"
     pago.monto_pasarela = monto_decimal
     if pago.fecha_pago is None:
@@ -173,6 +250,30 @@ def aplicar_reembolso_pago_tardio_e8(
     )
     ses.add(reembolso)
     ses.flush()
+
+    actor_tipo = "usuario" if actor_id is not None else "pasarela"
+    registrar_auditoria(
+        ses,
+        actor_tipo=actor_tipo,
+        usuario_id=actor_id,
+        entidad="pago",
+        entidad_id=int(pago.id),
+        accion="aprobar_pago_tardio",
+        valores_anteriores={"estado": estado_pago_prev},
+        valores_nuevos={"estado": "aprobado", "monto_pasarela": str(monto_decimal)},
+        creado_en=instante_actual,
+        flush=False,
+    )
+    registrar_auditoria(
+        ses,
+        actor_tipo=actor_tipo,
+        usuario_id=actor_id,
+        entidad="reembolso",
+        entidad_id=int(reembolso.id),
+        accion="crear_reembolso",
+        valores_nuevos={"estado": "pendiente", "motivo": "pago_tardio"},
+        creado_en=instante_actual,
+    )
     return int(reembolso.id)
 
 
@@ -185,6 +286,7 @@ def aplicar_duplicado_e10(
     respuesta_limpia: dict[str, Any] | None = None,
 ) -> int:
     """Aplica E10: pasa segundo pago a en_revision y crea reembolso pago_duplicado."""
+    estado_pago_prev = pago.estado
     pago.estado = "en_revision"
     pago.monto_pasarela = monto_decimal
     if pago.fecha_pago is None:
@@ -203,6 +305,27 @@ def aplicar_duplicado_e10(
     )
     ses.add(reembolso)
     ses.flush()
+
+    registrar_auditoria(
+        ses,
+        actor_tipo="pasarela",
+        entidad="pago",
+        entidad_id=int(pago.id),
+        accion="marcar_pago_duplicado",
+        valores_anteriores={"estado": estado_pago_prev},
+        valores_nuevos={"estado": "en_revision"},
+        creado_en=instante_actual,
+        flush=False,
+    )
+    registrar_auditoria(
+        ses,
+        actor_tipo="pasarela",
+        entidad="reembolso",
+        entidad_id=int(reembolso.id),
+        accion="crear_reembolso",
+        valores_nuevos={"estado": "pendiente", "motivo": "pago_duplicado"},
+        creado_en=instante_actual,
+    )
     return int(reembolso.id)
 
 
@@ -570,6 +693,17 @@ def procesar_confirmacion_pasarela(
 
             pago.estado = "rechazado"
             pago.respuesta_pasarela = respuesta_limpia
+            registrar_auditoria(
+                ses,
+                actor_tipo="pasarela",
+                entidad="pago",
+                entidad_id=int(pago.id),
+                accion="rechazar_pago",
+                valores_anteriores={"estado": "pendiente"},
+                valores_nuevos={"estado": "rechazado"},
+                creado_en=instante_actual,
+                flush=False,
+            )
             ses.flush()
 
             max_intentos = _leer_parametro_entero(ses, "pago_intentos_max", 3)
@@ -668,11 +802,26 @@ def procesar_confirmacion_pasarela(
 
         # 3) RN-PAG-10: monto inconsistente
         if not monto_es_consistente(monto_decimal, compra.total):
+            estado_prev = pago.estado
             pago.estado = "en_revision"
             pago.monto_pasarela = monto_decimal
             if pago.fecha_pago is None:
                 pago.fecha_pago = instante_actual
             pago.respuesta_pasarela = respuesta_limpia
+            registrar_auditoria(
+                ses,
+                actor_tipo="pasarela",
+                entidad="pago",
+                entidad_id=int(pago.id),
+                accion="revision_monto_inconsistente",
+                valores_anteriores={"estado": estado_prev},
+                valores_nuevos={
+                    "estado": "en_revision",
+                    "monto_pasarela": str(monto_decimal),
+                },
+                creado_en=instante_actual,
+                flush=False,
+            )
             ses.flush()
             return WebhookResultadoOut(
                 procesado=True,

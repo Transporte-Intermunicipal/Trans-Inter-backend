@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
 from app.core.database import get_db
+from app.models import Usuario
 from app.schemas.admin import (
     PoliticaHistorialItemOut,
     PoliticaReembolsoIn,
@@ -16,6 +17,7 @@ from app.utils.paginacion import Paginacion, obtener_paginacion
 
 DbSession = Annotated[Session, Depends(get_db)]
 PaginacionDep = Annotated[Paginacion, Depends(obtener_paginacion)]
+AdminActual = Annotated[Usuario, Depends(require_roles("administrador"))]
 
 
 def _cache_admin(response: Response) -> None:
@@ -70,6 +72,9 @@ def listar_historial_politica_admin(
 )
 def reemplazar_politica_reembolso_admin(
     datos: PoliticaReembolsoIn,
+    admin_actual: AdminActual,
     db: DbSession,
 ):
-    return politica_reembolso_service.reemplazar_vigente(db, datos)
+    return politica_reembolso_service.reemplazar_vigente(
+        db, datos, actor_id=admin_actual.id
+    )

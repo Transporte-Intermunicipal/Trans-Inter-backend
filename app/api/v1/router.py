@@ -1,6 +1,8 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    admin_auditoria,
+    admin_conciliacion,
     admin_parametros,
     admin_usuarios,
     alertas,
@@ -42,3 +44,5 @@ api_router.include_router(admin_usuarios.router)
 api_router.include_router(admin_parametros.router)
 api_router.include_router(politica_reembolso.router_publico)
 api_router.include_router(politica_reembolso.router_admin)
+api_router.include_router(admin_auditoria.router)
+api_router.include_router(admin_conciliacion.router)

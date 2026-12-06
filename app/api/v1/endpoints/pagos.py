@@ -21,6 +21,7 @@ from app.utils.paginacion import Paginacion, obtener_paginacion
 DbSession = Annotated[Session, Depends(get_db)]
 PaginacionDep = Annotated[Paginacion, Depends(obtener_paginacion)]
 UsuarioActual = Annotated[Usuario, Depends(get_current_user)]
+AdminActual = Annotated[Usuario, Depends(require_roles("administrador"))]
 
 
 def _cache_no_store(response: Response) -> None:
@@ -119,12 +120,14 @@ def listar_pagos_en_revision(
 def validar_pago_revision(
     pago_id: Annotated[int, Path(gt=0)],
     datos: ResolucionRevisionIn,
+    admin_actual: AdminActual,
     db: DbSession,
 ):
     return pago_revision_service.validar_pago(
         db,
         pago_id,
         observacion=datos.observacion,
+        actor_id=admin_actual.id,
     )
 
 
@@ -140,10 +143,12 @@ def validar_pago_revision(
 def descartar_pago_revision(
     pago_id: Annotated[int, Path(gt=0)],
     datos: ResolucionRevisionIn,
+    admin_actual: AdminActual,
     db: DbSession,
 ):
     return pago_revision_service.descartar_pago(
         db,
         pago_id,
         observacion=datos.observacion,
+        actor_id=admin_actual.id,
     )

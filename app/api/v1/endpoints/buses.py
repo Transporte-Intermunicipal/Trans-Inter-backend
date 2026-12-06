@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
 from app.core.database import get_db
+from app.models import Usuario
 from app.schemas.comun import ErrorOut, Pagina
 from app.schemas.flota import (
     BusDetalleOut,
@@ -30,6 +31,7 @@ from app.utils.paginacion import Paginacion, obtener_paginacion
 DbSession = Annotated[Session, Depends(get_db)]
 PaginacionDep = Annotated[Paginacion, Depends(obtener_paginacion)]
 HoyDep = Annotated[date, Depends(hoy_bogota)]
+AdminActual = Annotated[Usuario, Depends(require_roles("administrador"))]
 
 
 def _cache_admin(response: Response) -> None:
@@ -108,10 +110,11 @@ def detalle_bus_admin(
 )
 def crear_bus_admin(
     datos: BusIn,
+    admin_actual: AdminActual,
     db: DbSession,
     hoy: HoyDep,
 ):
-    return bus_service.crear_bus(db, datos, hoy=hoy)
+    return bus_service.crear_bus(db, datos, hoy=hoy, actor_id=admin_actual.id)
 
 
 @router.patch(
@@ -122,10 +125,11 @@ def crear_bus_admin(
 def editar_bus_admin(
     bus_id: int,
     datos: BusUpdate,
+    admin_actual: AdminActual,
     db: DbSession,
     hoy: HoyDep,
 ):
-    return bus_service.editar_bus(db, bus_id, datos, hoy=hoy)
+    return bus_service.editar_bus(db, bus_id, datos, hoy=hoy, actor_id=admin_actual.id)
 
 
 @router.patch(
@@ -136,10 +140,13 @@ def editar_bus_admin(
 def cambiar_estado_bus_admin(
     bus_id: int,
     datos: EstadoBusIn,
+    admin_actual: AdminActual,
     db: DbSession,
     hoy: HoyDep,
 ):
-    return bus_service.cambiar_estado_bus(db, bus_id, datos.estado, hoy=hoy)
+    return bus_service.cambiar_estado_bus(
+        db, bus_id, datos.estado, hoy=hoy, actor_id=admin_actual.id
+    )
 
 
 @router.patch(
