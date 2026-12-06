@@ -1,6 +1,5 @@
 import uuid
 from datetime import UTC, datetime, timedelta
-from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -15,6 +14,7 @@ from app.models import (
     DocumentoBus,
     Pago,
     ParadaRuta,
+    PoliticaReembolso,
     Reserva,
     Ruta,
     Silla,
@@ -150,7 +150,6 @@ def crear_conductor(db: Session, **datos) -> Conductor:
         "numero_licencia": f"LIC{ident}",
         "categoria_licencia": "C2",
         "vencimiento_licencia": hoy_bogota() + timedelta(days=365),
-        "vencimiento_licencia": date.today() + timedelta(days=365),
         "estado": "activo",
     }
     valores.update(datos)
@@ -352,3 +351,28 @@ def crear_compra_pagada(
     db.add(tiquete)
     db.flush()
     return compra, pago, tiquete
+
+
+def crear_politica_reembolso(
+    db: Session,
+    rangos: list[tuple[int, Decimal | int]] | None = None,
+    *,
+    vigente_desde: datetime | None = None,
+    vigente_hasta: datetime | None = None,
+) -> list[PoliticaReembolso]:
+    """Inserta rangos de política de reembolso en la sesión actual."""
+    if rangos is None:
+        rangos = [(1440, 90), (120, 50), (0, 0)]
+    marca = vigente_desde or datetime.now(UTC)
+    filas = [
+        PoliticaReembolso(
+            minutos_minimos=minutos,
+            porcentaje=Decimal(porcentaje),
+            vigente_desde=marca,
+            vigente_hasta=vigente_hasta,
+        )
+        for minutos, porcentaje in rangos
+    ]
+    db.add_all(filas)
+    db.flush()
+    return filas
