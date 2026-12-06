@@ -9,12 +9,14 @@ from app.api.v1.endpoints import (
     compras,
     conductores,
     consulta_viajes,
+    pagos,
     politica_reembolso,
     reservas,
     rutas,
     terminales,
     viajes_admin,
     viajes_operacion,
+    webhooks,
 )
 
 api_router = APIRouter()
@@ -33,6 +35,9 @@ api_router.include_router(viajes_operacion.router)
 api_router.include_router(reservas.router)
 api_router.include_router(compras.router_usuario)
 api_router.include_router(compras.router_admin)
+api_router.include_router(pagos.router_usuario)
+api_router.include_router(pagos.router_admin)
+api_router.include_router(webhooks.router)
 api_router.include_router(admin_usuarios.router)
 api_router.include_router(admin_parametros.router)
 api_router.include_router(politica_reembolso.router_publico)

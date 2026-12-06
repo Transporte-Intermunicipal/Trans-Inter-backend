@@ -184,6 +184,19 @@ def reservas_parameters(db):
 
 
 @pytest.fixture
+def pagos_parameters(db):
+    """Garantiza PAR-02, PAR-10 y PAR-19 dentro de la transacción."""
+    return _asegurar_parametros(
+        db,
+        {
+            "pago_gracia_min": ("10", "entero"),
+            "pago_intentos_max": ("3", "entero"),
+            "pasarela_espera_max_min": ("10", "entero"),
+        },
+    )
+
+
+@pytest.fixture
 def admin_parametros_semilla(db):
     """Garantiza las 23 claves sembradas (PAR-01 a PAR-21) dentro de la transacción."""
     semillas: dict[str, tuple[str | None, str]] = {
@@ -292,6 +305,7 @@ def client(
     consulta_parameters,
     viajes_parameters,
     reservas_parameters,
+    pagos_parameters,
     correos_enviados,
 ):
     def override_get_db():

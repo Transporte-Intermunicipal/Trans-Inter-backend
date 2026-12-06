@@ -521,6 +521,42 @@ Módulo transaccional para reserva temporal de sillas (`E1`), consulta y liberac
 | `COMPRA_NO_ENCONTRADA` | `404` | Compra inexistente o perteneciente a otro usuario |
 | `BLOQUEO_AGOTADO` | `409` | Conflicto de bloqueo o contención transaccional (`ejecutar_transaccion`) |
 
+## Pagos y pasarela (`/api/v1`)
+
+Módulo de cobros, emisión atómica de tiquetes (`E2`), webhook autenticado por HMAC (`RN-PAG-05`), manejo de casos anómalos (`E3`, `E8`, `E10`, `RN-PAG-10`), bandeja administrativa y worker `expirar_pagos` (`RN-PAG-13`).
+
+### Adaptador común de pasarela y variables de entorno
+
+- **Interfaz `PasarelaPagos`** ([app/gateways/base.py](app/gateways/base.py)): define `iniciar_pago`, `consultar_pago`, `verificar_firma_webhook` y `solicitar_reembolso`, instanciada mediante `obtener_pasarela()` ([app/gateways/factory.py](app/gateways/factory.py)).
+- **Simulador sandbox** ([app/gateways/simulador.py](app/gateways/simulador.py)): sanitiza toda respuesta eliminando claves de tarjeta o CVV (`card_number`, `numero_tarjeta`, `cvv`, `cvc`, `pan`, `token_tarjeta`) antes de persistir `pago.respuesta_pasarela`.
+- **Variables de entorno**:
+  - `PASARELA_PROVIDER`: proveedor activo (`simulador` por defecto).
+  - `PASARELA_WEBHOOK_SECRET`: secreto compartido para firmar/validar webhooks con HMAC-SHA256.
+
+### Firma HMAC del webhook
+
+- `POST /api/v1/webhooks/pasarela` exige la cabecera `X-Pasarela-Signature: sha256=<hex>`, validada en tiempo constante (`hmac.compare_digest`) contra el cuerpo crudo JSON usando `PASARELA_WEBHOOK_SECRET` antes de procesar o confiar en la carga útil (`401 FIRMA_INVALIDA` si falta o no coincide).
+
+### Endpoints y etiquetas OpenAPI
+
+| Método y ruta | Etiqueta | Acceso | Descripción |
+|---|---|---|---|
+| `POST /api/v1/compras/{compra_id}/pagos` | `Pagos` | Dueño | Inicia cobro (`tarjeta` o `pse`), verifica reserva vigente, límite `PAR-10` y ausencia de pago `pendiente` |
+| `GET /api/v1/compras/{compra_id}/pagos` | `Pagos` | Dueño / Admin | Lista intentos ordenados con `puede_reintentar`, `intentos_restantes` y `pago_en_verificacion` |
+| `GET /api/v1/pagos/{id}` | `Pagos` | Dueño / Admin | Detalle de pago sin datos sensibles |
+| `POST /api/v1/webhooks/pasarela` | `Webhooks` | Firma HMAC | Procesa de forma idempotente aprobaciones y rechazos (`E2`, `E3`, `E8`, `E10`, `RN-PAG-10`) |
+| `GET /api/v1/admin/pagos/en-revision` | `Pagos - admin` | `administrador` | Bandeja paginada (`creado_en ASC`) indicando `monto_inconsistente` o `pago_duplicado` |
+| `POST /api/v1/admin/pagos/{id}/validar` | `Pagos - admin` | `administrador` | Valida pago `monto_inconsistente` (`E2` o reembolso `pago_tardio` `E8`) |
+| `POST /api/v1/admin/pagos/{id}/descartar` | `Pagos - admin` | `administrador` | Descarta pago `monto_inconsistente` (`rechazado`) y crea reembolso por `monto_pasarela` |
+
+### Casos anómalos y worker `expirar_pagos`
+
+- **`E3` (rechazos y agotamiento `PAR-10`)**: los rechazos previos mantienen la reserva activa para reintento; al alcanzar `pago_intentos_max`, la reserva pasa a `liberada` (`intentos_agotados`), la compra a `abandonada` y las sillas a `disponible`.
+- **`E8` (pago tardío)**: aprobación cuando la reserva ya cerró sin otro pago aprobado -> pago `aprobado`, sin tiquetes (`compra.pagada_en` queda `NULL`), reembolso `pendiente` con motivo `pago_tardio`.
+- **`RN-PAG-10` (monto inconsistente)**: si `monto_pasarela != compra.total`, el pago pasa a `en_revision` para que el administrador decida validar o descartar (reembolso `monto_inconsistente`).
+- **`E10` (pago duplicado)**: segunda aprobación sobre una compra ya pagada -> pago a `en_revision` y reembolso automático `pago_duplicado`; bloqueado para `/validar` y `/descartar` (`409 PAGO_DUPLICADO_SOLO_REEMBOLSO`).
+- **Worker `expirar_pagos` (`RN-PAG-13`)**: [app/workers/jobs/expirar_pagos.py](app/workers/jobs/expirar_pagos.py) conectado en [app/workers/registry.py](app/workers/registry.py) consulta `consultar_pago` fuera de transacción antes de cerrar pagos vencidos como `expirado` o aplicar `E2`/`E3`/`E8`/`E10`.
+
 ## Pruebas automáticas
 
 Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):

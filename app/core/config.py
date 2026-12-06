@@ -62,6 +62,16 @@ class Settings(BaseSettings):
         validation_alias="CORS_ORIGINS",
     )
 
+    # Pasarela de pagos
+    pasarela_provider: str = Field(
+        default="simulador",
+        validation_alias="PASARELA_PROVIDER",
+    )
+    pasarela_webhook_secret: str = Field(
+        default="dev-pasarela-webhook-secret",
+        validation_alias="PASARELA_WEBHOOK_SECRET",
+    )
+
     @model_validator(mode="after")
     def validate_security_settings(self):
         """Evita utilizar claves de ejemplo fuera de desarrollo."""
