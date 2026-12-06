@@ -151,6 +151,12 @@ python -m bd.seed
 
 El proceso está diseñado para ser idempotente, por lo que puede ejecutarse nuevamente sin generar duplicados de los registros iniciales.
 
+Si deseas poblar además un entorno completo de demostración con flota, conductores, rutas con paradas, viajes en curso/programados/finalizados, reservas activas, pagos, tiquetes y alertas operativas:
+
+```bash
+python -m bd.seed_demo
+```
+
 ### 7. Iniciar el servidor FastAPI
 
 Ejecuta el servidor de desarrollo:
