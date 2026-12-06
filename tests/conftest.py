@@ -12,6 +12,7 @@ from app.core.database import get_db
 from app.core.security import hash_password
 from app.main import app
 from app.models import ParametroSistema, Usuario
+from app.utils.fechas import fijar_reloj
 
 settings = get_settings()
 database_url = make_url(settings.database_url)
@@ -87,16 +88,58 @@ def _asegurar_parametros(db: Session, parameters: dict[str, str]) -> dict[str, s
                 ParametroSistema(
                     clave=clave,
                     valor=valor,
-                    tipo_dato="entero",
+                    tipo_dato=tipo_dato,
                     descripcion=f"Parámetro de pruebas: {clave}",
                 )
             )
         else:
             parametro.valor = valor
-            parametro.tipo_dato = "entero"
+            parametro.tipo_dato = tipo_dato
+        resultado[clave] = valor
 
     db.flush()
-    return parameters
+    return resultado
+
+
+@pytest.fixture
+def security_parameters(db):
+    parameters = {
+        "password_longitud_min": "8",
+        "login_intentos_max": "5",
+        "login_bloqueo_min": "15",
+        "token_acceso_min": "30",
+        "token_recuperacion_min": "30",
+    }
+    return _asegurar_parametros(db, parameters)
+
+
+@pytest.fixture
+def catalogo_parameters(db):
+    """Garantiza parada_duracion_min = 20 (PAR-20) dentro de la transacción."""
+    return _asegurar_parametros(db, {"parada_duracion_min": ("20", "entero")})
+
+
+@pytest.fixture
+def flota_parameters(db):
+    """Garantiza PAR-17 y PAR-21 dentro de la transacción de prueba."""
+    return _asegurar_parametros(
+        db,
+        {
+            "licencias_habilitadas": ("C2,C3", "texto"),
+            "documentos_alerta_dias": ("30", "entero"),
+        },
+    )
+
+
+@pytest.fixture
+def reloj_fijo():
+    """Fija 'hoy' en Colombia al 2026-12-03 (mediodía en Bogotá) y restaura al salir."""
+    fijo = datetime(2026, 12, 3, 17, 0, tzinfo=UTC)
+    fijar_reloj(lambda: fijo)
+    try:
+        yield fijo.date()
+    finally:
+        fijar_reloj(None)
 
 
 @pytest.fixture
