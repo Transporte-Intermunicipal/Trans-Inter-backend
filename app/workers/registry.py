@@ -9,6 +9,7 @@ from app.workers.jobs.conciliacion import ejecutar_job_conciliacion
 from app.workers.jobs.enviar_notificaciones import ejecutar_enviar_notificaciones
 from app.workers.jobs.expirar_pagos import ejecutar_expirar_pagos
 from app.workers.jobs.expirar_reservas import ejecutar_expirar_reservas
+from app.workers.jobs.reintentar_reembolsos import ejecutar_reintentar_reembolsos
 
 logger = logging.getLogger(__name__)
 
@@ -21,13 +22,6 @@ class WorkerJob:
     intervalo_segundos: int
     handler: JobHandler
     descripcion: str
-
-
-def _crear_stub(nombre: str) -> JobHandler:
-    def _stub(session_factory: Callable[[], Session]) -> None:
-        logger.info("Job '%s' ejecutado (stub sin operaciones pendientes).", nombre)
-
-    return _stub
 
 
 JOBS_REGISTRADOS: dict[str, WorkerJob] = {
@@ -46,7 +40,7 @@ JOBS_REGISTRADOS: dict[str, WorkerJob] = {
     "reintentar_reembolsos": WorkerJob(
         nombre="reintentar_reembolsos",
         intervalo_segundos=300,
-        handler=_crear_stub("reintentar_reembolsos"),
+        handler=ejecutar_reintentar_reembolsos,
         descripcion="Reintenta reembolsos pendientes/fallidos (RN-CAN-10).",
     ),
     "enviar_notificaciones": WorkerJob(

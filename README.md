@@ -595,6 +595,43 @@ Módulo de cobros, emisión atómica de tiquetes (`E2`), webhook autenticado por
 - **Auditoría inmutable (`RN-AUD-01` a `03`)**: [app/services/auditoria_service.py](app/services/auditoria_service.py) registra eventos relevantes dentro de la transacción sanitizando claves sensibles, protegida por `trg_auditoria_inmutable` (`TI003`) y permisos de `trans_inter_app`, y consultable vía `GET /api/v1/admin/auditoria`.
 - **Conciliación (`05` §10)**: [app/services/conciliacion_service.py](app/services/conciliacion_service.py) expone `GET /api/v1/admin/conciliacion` (`C1`–`C8`) y el job horario [app/workers/jobs/conciliacion.py](app/workers/jobs/conciliacion.py) registra alertas en `auditoria` (`actor_tipo = 'sistema'`) cuando detecta anomalías.
 
+## Tiquetes, abordaje, cancelaciones y reembolsos (`/api/v1`)
+
+Módulo transaccional final del Bloque 2 (`Cache-Control: no-store`): consulta de tiquetes con QR PNG (`segno`), validación de abordaje (`PAR-08`), cancelación voluntaria en 2 pasos (`E5`), cancelación completa de viaje con ventas (`E6`, `H8`), cambio de conductor (`RN-VIA-13`), resolución manual de reembolsos y worker `reintentar_reembolsos` (`PAR-11`).
+
+### Endpoints
+
+| Método y ruta | Etiqueta | Acceso | Descripción |
+|---|---|---|---|
+| `GET /api/v1/mis-tiquetes` | `Tiquetes` | Autenticado | Lista paginada de tiquetes propios (`estado`, `viaje_id`) |
+| `GET /api/v1/tiquetes/{id}` | `Tiquetes` | Dueño / Admin | Detalle con itinerario estimado de `parada_ruta` (`RN-TIQ-09`) |
+| `GET /api/v1/tiquetes/{id}/qr` | `Tiquetes` | Dueño / Admin | Imagen `image/png` del código QR único del tiquete |
+| `GET /api/v1/tiquetes/{id}/cancelacion/preview` | `Tiquetes` | Dueño | Paso 1 `E5`: calcula `regla_aplicada`, `%` y `valor_reembolso` (`ROUND_HALF_UP`) |
+| `POST /api/v1/tiquetes/{id}/cancelar` | `Tiquetes` | Dueño | Paso 2 `E5`: cancela tiquete, libera silla, recalcula compra y encola reembolso si `> 0` |
+| `POST /api/v1/operacion/abordaje/validar` | `Abordaje` | `operador` / `admin` | Valida QR dentro de `abordaje_ventana_min` (`PAR-08`) pasando de `emitido` a `abordado` |
+| `GET /api/v1/operacion/viajes/{viaje_id}/tiquetes` | `Abordaje` | `operador` / `admin` | Lista de pasajeros/abordaje del viaje (`estado`, `q`) |
+| `POST /api/v1/admin/viajes/{viaje_id}/cancelar` | `Viajes - admin` | `administrador` | Extensión `E6`: libera reservas activas, reembolsa emitidos al `100 %` y bloquea si hay `abordado` |
+| `PATCH /api/v1/admin/viajes/{viaje_id}/conductor` | `Viajes - admin` | `administrador` | Reasigna conductor apto sin cruce ni exceso `PAR-16` aun en viajes con ventas (`RN-VIA-13`) |
+| `GET /api/v1/admin/reembolsos` | `Reembolsos - admin` | `administrador` | Bandeja paginada con filtros `estado`, `motivo`, `pago_id`, `compra_id` |
+| `POST /api/v1/admin/reembolsos/{id}/resolver` | `Reembolsos - admin` | `administrador` | Resolución manual (`aprobar` / `anular`) sobre reembolsos `en_revision` (incluyendo cierre `E10`) |
+
+### Códigos de error principales
+
+| `codigo` | HTTP | Cuándo |
+|---|---|---|
+| `TIQUETE_NO_ENCONTRADO` | `404` | El tiquete o QR no existe o pertenece a otro usuario |
+| `REEMBOLSO_NO_ENCONTRADO` | `404` | El reembolso no existe |
+| `ABORDAJE_FUERA_DE_ESTADO` | `409` | El viaje no está `programado` |
+| `VENTANA_ABORDAJE_NO_ABIERTA` | `409` | Faltan más de `PAR-08` min para `salida_programada` |
+| `TIQUETE_YA_ABORDADO` | `409` | Segunda validación del mismo código QR |
+| `TIQUETE_NO_VALIDO_ABORDAJE` | `409` | Tiquete `cancelado`, `cancelado_por_empresa` o `no_presentado` |
+| `TIQUETE_NO_CANCELABLE` | `409` | Tiquete no `emitido`, viaje no `programado` o salida ya pasada |
+| `VIAJE_CON_TIQUETES_ABORDADOS` | `409` | `E6` rechazado por tener tiquetes en estado `abordado` |
+| `REEMBOLSO_SUPERA_COBRADO` | `409` | `TI014`: reembolsos acumulados exceden `pago.monto_pasarela` |
+| `REEMBOLSO_NO_EN_REVISION` | `409` | Resolución manual sobre reembolso que no está `en_revision` |
+
+- **Worker `reintentar_reembolsos` (`PAR-11`)**: [app/workers/jobs/reintentar_reembolsos.py](app/workers/jobs/reintentar_reembolsos.py) conectado en [app/workers/registry.py](app/workers/registry.py) selecciona lotes de 50 reembolsos `pendiente`/`fallido` con `FOR UPDATE SKIP LOCKED`, transiciona a `solicitado` antes de llamar a `PasarelaPagos.solicitar_reembolso(...)`, escala a `en_revision` al alcanzar `reembolso_reintentos_max` y cierra pagos `pago_duplicado` (`en_revision` -> `rechazado`) al aprobarse.
+
 ## Pruebas automáticas
 
 Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):

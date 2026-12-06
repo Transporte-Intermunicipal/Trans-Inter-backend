@@ -20,3 +20,6 @@ python-multipart>=0.0.12,<1.0.0
 
 # Zonas horarias (America/Bogota en Windows y Docker mínimo)
 tzdata>=2024.1
+
+# Generación de códigos QR PNG sin dependencias nativas (RN-TIQ-03)
+segno>=1.6.1,<2.0.0

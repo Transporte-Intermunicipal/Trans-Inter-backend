@@ -173,6 +173,13 @@ def traducir_error_db(error: DBAPIError) -> ErrorNegocio:
             status=422,
         )
 
+    if sqlstate == "TI014":
+        return ErrorNegocio(
+            codigo="REEMBOLSO_SUPERA_COBRADO",
+            detail="Los reembolsos acumulados superan lo cobrado en la pasarela.",
+            status=409,
+        )
+
     if sqlstate and sqlstate in TI_MENSAJES:
         logger.error(
             "Violación de invariante de base de datos %s (%s): %s",
