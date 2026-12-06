@@ -79,17 +79,8 @@ def db(app_engine):
         connection.close()
 
 
-def _asegurar_parametros(
-    db: Session,
-    parameters: dict[str, str | tuple[str, str]],
-) -> dict[str, str]:
-    resultado: dict[str, str] = {}
-    for clave, entrada in parameters.items():
-        if isinstance(entrada, tuple):
-            valor, tipo_dato = entrada
-        else:
-            valor, tipo_dato = entrada, "entero"
-
+def _asegurar_parametros(db: Session, parameters: dict[str, str]) -> dict[str, str]:
+    for clave, valor in parameters.items():
         parametro = db.get(ParametroSistema, clave)
 
         if parametro is None:
@@ -152,6 +143,24 @@ def reloj_fijo():
 
 
 @pytest.fixture
+def security_parameters(db):
+    parameters = {
+        "password_longitud_min": "8",
+        "login_intentos_max": "5",
+        "login_bloqueo_min": "15",
+        "token_acceso_min": "30",
+        "token_recuperacion_min": "30",
+    }
+    return _asegurar_parametros(db, parameters)
+
+
+@pytest.fixture
+def catalogo_parameters(db):
+    """Garantiza parada_duracion_min = 20 (PAR-20) dentro de la transacción."""
+    return _asegurar_parametros(db, {"parada_duracion_min": "20"})
+
+
+@pytest.fixture
 def correos_enviados(monkeypatch):
     enviados = []
 
@@ -169,13 +178,7 @@ def correos_enviados(monkeypatch):
 
 
 @pytest.fixture
-def client(
-    db,
-    security_parameters,
-    catalogo_parameters,
-    flota_parameters,
-    correos_enviados,
-):
+def client(db, security_parameters, catalogo_parameters, correos_enviados):
     def override_get_db():
         yield db
 

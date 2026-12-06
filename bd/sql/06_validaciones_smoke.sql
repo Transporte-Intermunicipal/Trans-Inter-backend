@@ -289,7 +289,7 @@ SET CONSTRAINTS ALL DEFERRED;
 DO $s$
 BEGIN
   PERFORM a('ES-01 24 tablas (19 N1 + 5 N2)', NULL,
-    $q$ SELECT count(*) = 24 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' $q$);
+    $q$ SELECT count(*) = 24 FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'alembic_version' $q$);
   PERFORM a('ES-02 sin ENUM nativos (RN-DAT-05)', NULL,
     $q$ SELECT count(*) = 0 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
          WHERE t.typtype = 'e' AND n.nspname = 'public' $q$);
@@ -304,7 +304,7 @@ BEGIN
          WHERE c.contype = 'f' AND n.nspname = 'public' AND c.confdeltype <> 'r' $q$);
   PERFORM a('ES-06 creado_en y actualizado_en en toda tabla salvo auditoria (RN-DAT-04)', NULL,
     $q$ SELECT count(*) = 0 FROM information_schema.tables t
-         WHERE t.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND t.table_name <> 'auditoria'
+         WHERE t.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND t.table_name NOT IN ('auditoria', 'alembic_version')
            AND (NOT EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema = 'public'
                               AND c.table_name = t.table_name AND c.column_name = 'creado_en')
              OR NOT EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema = 'public'
@@ -919,6 +919,7 @@ BEGIN
         UPDATE silla_viaje SET estado = 'reservada' WHERE id = fx('u1');
         INSERT INTO pago (compra_id, referencia_externa, metodo, valor, numero_intento, fecha_expiracion)
           SELECT max(id), 'REF-V03C', 'pse', 50000, 1, now() + interval '5 minutes' FROM compra $q$,
+    $q$ SELECT sillas_libres = 8 - 1 FROM vw_viaje_disponibilidad WHERE viaje_id = fx('v3') $q$);
   PERFORM a('V-04 vw_ocupacion_viaje: v1 con 1 tiquete de 4 sillas = 25 %', NULL,
     $q$ SELECT sillas_total = 4 AND tiquetes_vigentes = 1 AND ocupacion_pct = 25.00
           FROM vw_ocupacion_viaje WHERE viaje_id = fx('v1') $q$);
