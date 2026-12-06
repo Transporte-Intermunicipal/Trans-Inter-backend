@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.workers.jobs.expirar_pagos import ejecutar_expirar_pagos
 from app.workers.jobs.expirar_reservas import ejecutar_expirar_reservas
 
 logger = logging.getLogger(__name__)
@@ -37,8 +38,8 @@ JOBS_REGISTRADOS: dict[str, WorkerJob] = {
     "expirar_pagos": WorkerJob(
         nombre="expirar_pagos",
         intervalo_segundos=60,
-        handler=_crear_stub("expirar_pagos"),
-        descripcion="Cierra pagos pendientes vencidos (RN-PAG-13).",
+        handler=ejecutar_expirar_pagos,
+        descripcion="Consulta pasarela y cierra pagos pendientes vencidos (RN-PAG-13).",
     ),
     "reintentar_reembolsos": WorkerJob(
         nombre="reintentar_reembolsos",
