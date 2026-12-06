@@ -380,6 +380,30 @@ Módulo administrativo (`administrador`) con respuestas `Cache-Control: no-store
 - `bus_documentos_vigentes(db, bus_id, hasta)`: comprueba el documento más reciente de cada uno de los tres tipos (`SIN_REGISTRO` / `VENCIDO`).
 - `conductor_apto(db, conductor_id, hasta)`: comprueba estado `activo`, licencia vigente y categoría en `PAR-21` (`INACTIVO`, `SUSPENDIDO`, `LICENCIA_VENCIDA`, `CATEGORIA_NO_HABILITADA`).
 
+## Consulta pública (`/api/v1`)
+
+Endpoints públicos sin autenticación (`RN-CON-01` a `07`) con filtrado por fecha calendario de `America/Bogota` convertida a rango UTC, respeto a `PAR-03` y `PAR-04`, disponibilidad efectiva (`RN-RES-09`, `RN-RES-10`) y mapa de sillas sin PII.
+
+| Endpoint | Descripción |
+|---|---|
+| `GET /viajes` | Busca viajes `programado` en ventana de venta (`origen_id`, `destino_id`, `fecha`, paginado) |
+| `GET /viajes/{id}` | Detalle público con `venta_abierta`, `duracion_parada_min` e itinerario de `parada_ruta` |
+| `GET /viajes/{id}/sillas` | Mapa de sillas ordenado numéricamente (`Cache-Control: no-store`, sin PII) |
+
+## Errores `SQLSTATE` y transacciones
+
+- [errors.py](app/core/errors.py): traduce `23505`, `23P01` (`CRUCE_HORARIO_BUS` / `CRUCE_HORARIO_CONDUCTOR`), `23514` (`VALIDACION`), `23503` (`REFERENCIA_INVALIDA`), `55P03` (`BLOQUEO_AGOTADO`), `40P01`/`40001` y `TI001`–`TI021` (`ERROR_INTERNO_BD` con log estructurado).
+- [transacciones.py](app/db/transacciones.py): `ejecutar_transaccion` fija `SET LOCAL lock_timeout = '5s'` y reintenta ante `40P01`/`40001` con backoff exponencial.
+
+## Workers
+
+Runner independiente para las 5 tareas periódicas de `05` §9.4 (`expirar_reservas`, `expirar_pagos`, `reintentar_reembolsos`, `enviar_notificaciones`, `conciliacion`), coordinado con `pg_try_advisory_lock`:
+
+```bash
+python -m app.workers.runner
+python -m app.workers.runner --once expirar_reservas
+```
+
 ## Pruebas automáticas
 
 Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):
