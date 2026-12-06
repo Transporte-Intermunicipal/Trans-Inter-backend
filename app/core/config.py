@@ -72,6 +72,20 @@ class Settings(BaseSettings):
         validation_alias="PASARELA_WEBHOOK_SECRET",
     )
 
+    # Rate limiting (RN-CUE-15)
+    rate_limit_enabled: bool = Field(
+        default=True,
+        validation_alias="RATE_LIMIT_ENABLED",
+    )
+    rate_limit_auth_per_minute: int = Field(
+        default=10,
+        validation_alias="RATE_LIMIT_AUTH_PER_MINUTE",
+    )
+    trusted_proxy_ips: str = Field(
+        default="",
+        validation_alias="TRUSTED_PROXY_IPS",
+    )
+
     @model_validator(mode="after")
     def validate_security_settings(self):
         """Evita utilizar claves de ejemplo fuera de desarrollo."""
