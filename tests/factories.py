@@ -1,6 +1,5 @@
 import uuid
 from datetime import UTC, datetime, timedelta
-from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -150,7 +149,6 @@ def crear_conductor(db: Session, **datos) -> Conductor:
         "numero_licencia": f"LIC{ident}",
         "categoria_licencia": "C2",
         "vencimiento_licencia": hoy_bogota() + timedelta(days=365),
-        "vencimiento_licencia": date.today() + timedelta(days=365),
         "estado": "activo",
     }
     valores.update(datos)
@@ -238,6 +236,7 @@ def crear_reserva_activa(
     silla_viaje: SillaViaje,
     usuario: Usuario | None = None,
     precio: Decimal | None = None,
+    fecha_expiracion: datetime | None = None,
 ) -> tuple[Compra, Reserva, DetalleReserva]:
     if usuario is None:
         usuario = crear_usuario_directo(db)
@@ -257,7 +256,7 @@ def crear_reserva_activa(
 
     reserva = Reserva(
         compra_id=compra.id,
-        fecha_expiracion=ahora + timedelta(minutes=10),
+        fecha_expiracion=fecha_expiracion or (ahora + timedelta(minutes=10)),
         estado="activa",
     )
     db.add(reserva)
