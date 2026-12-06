@@ -380,6 +380,46 @@ Módulo administrativo (`administrador`) con respuestas `Cache-Control: no-store
 - `bus_documentos_vigentes(db, bus_id, hasta)`: comprueba el documento más reciente de cada uno de los tres tipos (`SIN_REGISTRO` / `VENCIDO`).
 - `conductor_apto(db, conductor_id, hasta)`: comprueba estado `activo`, licencia vigente y categoría en `PAR-21` (`INACTIVO`, `SUSPENDIDO`, `LICENCIA_VENCIDA`, `CATEGORIA_NO_HABILITADA`).
 
+## Viajes (`/api/v1`)
+
+Incluye programación administrativa, disponibilidad de flota, reprogramación (`reprogramacion_viaje`), operación en tiempo real (`operador`/`administrador`) y cierre automático de viajes futuros sin ventas al desactivar una ruta (`RN-RUT-09`).
+
+| Endpoint | Descripción |
+|---|---|
+| `GET /admin/viajes` | Lista paginada con filtros `estado`, `ruta_id`, `bus_id`, `conductor_id`, `fecha_desde`, `fecha_hasta` |
+| `GET /admin/viajes/{id}` | Detalle completo con indicadores derivados (`retraso_min`, `en_riesgo`, `venta_abierta`) e historial |
+| `POST /admin/viajes` | Programa viaje validando vigencias, continuidad geográfica, `PAR-16` y generando `silla_viaje` (`201`) |
+| `PATCH /admin/viajes/{id}` | Edita `bus_id`, `conductor_id` o `llegada_estimada` si no tiene ventas ni reservas activas |
+| `POST /admin/viajes/{id}/reprogramar` | Cambia horario (`E9`), recalcula `bloqueo_hasta`, registra `reprogramacion_viaje` y evalúa `PAR-18` |
+| `POST /admin/viajes/{id}/cancelar` | Cancela viaje `programado` sin ventas ni reservas activas con `motivo` obligatorio |
+| `GET /admin/viajes/{id}/reprogramaciones` | Historial de reprogramaciones ordenado por `creado_en DESC` |
+| `GET /admin/buses/disponibles` | Buses `activo` sin cruce, con documentos vigentes y continuidad geográfica para `ruta_id` |
+| `GET /admin/conductores/disponibles` | Conductores `activo`, aptos (`PAR-21`), sin cruce y dentro de `PAR-16` |
+| `GET /operacion/viajes` | Tablero operativo paginado (`programado`, `en_curso`) con filtros `estado`, `fecha`, `terminal_origen_id` |
+| `POST /operacion/viajes/{id}/iniciar` | Inicia viaje (`programado` → `en_curso`, `PAR-09`, bus en terminal origen, `INV-10`) |
+| `POST /operacion/viajes/{id}/finalizar` | Finaliza viaje (`E7`), pasa tiquetes `emitido` a `no_presentado` y mueve `bus.terminal_actual_id` |
+
+### Códigos de error de Viajes y SQLSTATE
+
+| `codigo` | HTTP | Notas |
+|---|---|---|
+| `VIAJE_NO_ENCONTRADO` | `404` | — |
+| `RUTA_NO_ENCONTRADA` / `RUTA_INACTIVA` | `422` | — |
+| `BUS_NO_ENCONTRADO` / `BUS_NO_ACTIVO` | `422` | — |
+| `BUS_DOCUMENTOS_NO_VIGENTES` | `422` | `detalles.fallos` |
+| `CONDUCTOR_NO_ENCONTRADO` / `CONDUCTOR_NO_APTO` | `422` | `detalles.motivos` |
+| `HORARIO_INVALIDO` | `422` | Salida pasada o sin zona horaria, `llegada <= salida`, o `salida_nueva == salida_anterior` |
+| `HORAS_CONDUCCION_EXCEDIDAS` | `422` | `PAR-16` en ventana móvil de 24 h (`detalles.max_horas_24h`, `horas_acumuladas`) |
+| `CRUCE_HORARIO_BUS` / `CRUCE_HORARIO_CONDUCTOR` | `409` | Solapamiento o `ex_viaje_*_sin_cruce` (`SQLSTATE 23P01`) |
+| `CONTINUIDAD_GEOGRAFICA_INVALIDA` | `409` | `detalles.terminal_esperada_id`, `terminal_origen_id` |
+| `VIAJE_CON_VENTAS` | `409` | `detalles.tiquetes_vigentes`, `reservas_activas` |
+| `VIAJE_ESTADO_INVALIDO` | `409` | Estado incompatible con editar, cancelar, reprogramar, iniciar o finalizar |
+| `INICIO_MUY_ANTICIPADO` | `409` | Antes de `salida_programada - PAR-09` |
+| `BUS_NO_EN_TERMINAL_ORIGEN` | `409` | El bus no se encuentra en la terminal de origen |
+| `BUS_EN_OTRO_VIAJE` / `CONDUCTOR_EN_OTRO_VIAJE` | `409` | `uq_viaje_*_en_curso` (`INV-10`) |
+| `BLOQUEO_AGOTADO` | `503` | `SQLSTATE 55P03` (`lock_timeout`) |
+| `ERROR_INTERNO_BD` | `500` | Violación de invariante `TI001`–`TI021` con log estructurado |
+
 ## Pruebas automáticas
 
 Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):
