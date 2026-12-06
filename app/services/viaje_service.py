@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
@@ -6,11 +7,16 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ErrorNegocio, traducir_error_db
+from app.db.transacciones import ejecutar_en_contexto
 from app.models import (
     Bus,
+    Cancelacion,
     Compra,
     Conductor,
+    DetalleReserva,
+    Pago,
     ParametroSistema,
+    Reembolso,
     ReprogramacionViaje,
     Reserva,
     Ruta,
@@ -20,6 +26,7 @@ from app.models import (
     Tiquete,
     Viaje,
 )
+from app.schemas.tiquetes_reembolsos import CancelarViajeResultadoOut
 from app.schemas.viajes import (
     BusDisponibleOut,
     BusViajeOut,
@@ -881,15 +888,248 @@ def reprogramar_viaje(
 
 
 def cancelar_viaje(
-    db: Session,
+    db: Session | None,
     viaje_id: int,
     motivo: str,
     *,
     actor_id: int,
     ahora: datetime | None = None,
-) -> ViajeDetalleOut:
-    """Cancela un viaje programado sin tiquetes vigentes ni reservas activas."""
+    session_factory: Callable[[], Session] | None = None,
+) -> CancelarViajeResultadoOut:
+    """Cancela un viaje programado (E6): libera reservas y reembolsa tiquetes al 100 %."""
     instante_actual = asegurar_utc(ahora) if ahora is not None else ahora_utc()
+
+    def _unidad(ses: Session) -> CancelarViajeResultadoOut:
+        viaje = ses.scalar(select(Viaje).where(Viaje.id == viaje_id).with_for_update())
+        if viaje is None:
+            raise ErrorNegocio(
+                codigo="VIAJE_NO_ENCONTRADO",
+                detail="Viaje no encontrado.",
+                status=404,
+            )
+
+        if viaje.estado != "programado":
+            raise ErrorNegocio(
+                codigo="VIAJE_ESTADO_INVALIDO",
+                detail="Solo se pueden cancelar viajes en estado programado.",
+                status=409,
+            )
+
+        tiene_abordado = ses.scalar(
+            select(Tiquete.id)
+            .where(
+                Tiquete.viaje_id == viaje.id,
+                Tiquete.estado == "abordado",
+            )
+            .limit(1)
+        )
+        if tiene_abordado is not None:
+            raise ErrorNegocio(
+                codigo="VIAJE_CON_TIQUETES_ABORDADOS",
+                detail="No se puede cancelar el viaje porque ya tiene pasajeros abordados.",
+                status=409,
+            )
+
+        sillas = list(
+            ses.scalars(
+                select(SillaViaje)
+                .where(SillaViaje.viaje_id == viaje.id)
+                .order_by(SillaViaje.id.asc())
+                .with_for_update()
+            ).all()
+        )
+        sillas_map = {int(sv.id): sv for sv in sillas}
+
+        compras = list(
+            ses.scalars(
+                select(Compra)
+                .where(Compra.viaje_id == viaje.id)
+                .order_by(Compra.id.asc())
+                .with_for_update()
+            ).all()
+        )
+        compras_map = {int(c.id): c for c in compras}
+
+        reservas_activas = list(
+            ses.scalars(
+                select(Reserva)
+                .join(Compra, Compra.id == Reserva.compra_id)
+                .where(
+                    Compra.viaje_id == viaje.id,
+                    Reserva.estado == "activa",
+                )
+                .order_by(Reserva.id.asc())
+                .with_for_update()
+            ).all()
+        )
+
+        pagos_aprobados = list(
+            ses.scalars(
+                select(Pago)
+                .join(Compra, Compra.id == Pago.compra_id)
+                .where(
+                    Compra.viaje_id == viaje.id,
+                    Pago.estado == "aprobado",
+                )
+                .order_by(Pago.id.asc())
+                .with_for_update()
+            ).all()
+        )
+        pagos_por_compra = {int(p.compra_id): p for p in pagos_aprobados}
+
+        tiquetes_emitidos = list(
+            ses.scalars(
+                select(Tiquete)
+                .where(
+                    Tiquete.viaje_id == viaje.id,
+                    Tiquete.estado == "emitido",
+                )
+                .order_by(Tiquete.id.asc())
+                .with_for_update()
+            ).all()
+        )
+
+        # Notificar a compradores afectados mientras los tiquetes emitidos aún son visibles
+        if tiquetes_emitidos:
+            notificar_compradores_viaje(
+                ses,
+                viaje=viaje,
+                tipo="viaje_cancelado",
+                extra_carga={"motivo": motivo},
+            )
+
+        reservas_liberadas = 0
+        for reserva in reservas_activas:
+            detalles = list(
+                ses.scalars(
+                    select(DetalleReserva)
+                    .where(
+                        DetalleReserva.reserva_id == reserva.id,
+                        DetalleReserva.activo.is_(True),
+                    )
+                    .order_by(DetalleReserva.id.asc())
+                    .with_for_update()
+                ).all()
+            )
+            for det in detalles:
+                det.activo = False
+                sv = sillas_map.get(int(det.silla_viaje_id))
+                if sv is not None:
+                    sv.estado = "disponible"
+            reserva.estado = "liberada"
+            reserva.motivo_cierre = "viaje_cancelado"
+            reserva.cerrada_en = instante_actual
+            compra_res = compras_map.get(int(reserva.compra_id))
+            if compra_res is not None and compra_res.estado == "pendiente":
+                compra_res.estado = "abandonada"
+            reservas_liberadas += 1
+
+        tiquetes_cancelados = 0
+        reembolsos_creados = 0
+        compras_tiquetes_ids: set[int] = set()
+        for tiq in tiquetes_emitidos:
+            tiq.estado = "cancelado_por_empresa"
+            sv = sillas_map.get(int(tiq.silla_viaje_id))
+            if sv is not None:
+                sv.estado = "disponible"
+
+            cancelacion = Cancelacion(
+                tiquete_id=tiq.id,
+                origen="empresa",
+                regla_aplicada="cancelacion_viaje",
+                solicitada_por_id=actor_id,
+                minutos_antelacion=0,
+                porcentaje_reembolso=Decimal(100),
+                valor_reembolso=tiq.precio,
+                creado_en=instante_actual,
+            )
+            ses.add(cancelacion)
+            ses.flush()
+
+            pago = pagos_por_compra.get(int(tiq.compra_id))
+            if pago is None:
+                raise ErrorNegocio(
+                    codigo="ERROR_INTERNO_BD",
+                    detail="No se encontró pago aprobado asociado al tiquete emitido.",
+                    status=500,
+                )
+
+            reembolso = Reembolso(
+                pago_id=pago.id,
+                cancelacion_id=cancelacion.id,
+                motivo="cancelacion_empresa",
+                valor=tiq.precio,
+                estado="pendiente",
+                creado_en=instante_actual,
+            )
+            ses.add(reembolso)
+            tiquetes_cancelados += 1
+            reembolsos_creados += 1
+            compras_tiquetes_ids.add(int(tiq.compra_id))
+
+        for compra_id in compras_tiquetes_ids:
+            compra = compras_map[compra_id]
+            compra.estado = "cancelada"
+
+        # Persistir sillas/reservas/tiquetes antes de cerrar el viaje (trg_viaje_cierre)
+        ses.flush()
+
+        viaje.estado = "cancelado"
+        viaje.motivo_cancelacion = motivo
+        viaje.cancelado_por_id = actor_id
+        viaje.cancelado_en = instante_actual
+
+        registrar_auditoria(
+            ses,
+            actor_tipo="usuario",
+            usuario_id=actor_id,
+            entidad="viaje",
+            entidad_id=int(viaje.id),
+            accion="cancelar_viaje",
+            valores_anteriores={"estado": "programado"},
+            valores_nuevos={
+                "estado": "cancelado",
+                "motivo": motivo,
+                "reservas_liberadas": reservas_liberadas,
+                "tiquetes_cancelados": tiquetes_cancelados,
+                "reembolsos_creados": reembolsos_creados,
+            },
+            creado_en=instante_actual,
+            flush=False,
+        )
+
+        return CancelarViajeResultadoOut(
+            viaje_id=int(viaje.id),
+            estado=viaje.estado,
+            motivo_cancelacion=motivo,
+            reservas_liberadas=reservas_liberadas,
+            tiquetes_cancelados=tiquetes_cancelados,
+            reembolsos_creados=reembolsos_creados,
+        )
+
+    return ejecutar_en_contexto(db, session_factory, _unidad)
+
+
+def cambiar_conductor(
+    db: Session,
+    viaje_id: int,
+    conductor_id: int,
+    *,
+    actor_id: int,
+    ahora: datetime | None = None,
+) -> ViajeDetalleOut:
+    """Cambia el conductor de un viaje programado aun con ventas (RN-VIA-13)."""
+    instante_actual = asegurar_utc(ahora) if ahora is not None else ahora_utc()
+    preliminar = db.get(Viaje, viaje_id)
+    if preliminar is None:
+        raise ErrorNegocio(
+            codigo="VIAJE_NO_ENCONTRADO",
+            detail="Viaje no encontrado.",
+            status=404,
+        )
+
+    db.execute(text("SET LOCAL lock_timeout = '5s'"))
+    conductor = _bloquear_y_validar_conductor(db, conductor_id)
     viaje = db.scalar(select(Viaje).where(Viaje.id == viaje_id).with_for_update())
     if viaje is None:
         raise ErrorNegocio(
@@ -901,26 +1141,48 @@ def cancelar_viaje(
     if viaje.estado != "programado":
         raise ErrorNegocio(
             codigo="VIAJE_ESTADO_INVALIDO",
-            detail="Solo se pueden cancelar viajes en estado programado.",
+            detail="Solo se puede cambiar el conductor de viajes en estado programado.",
             status=409,
         )
 
-    tiquetes, reservas = contar_ventas_y_reservas(db, viaje.id)
-    if tiquetes > 0 or reservas > 0:
+    salida_utc = asegurar_utc(viaje.salida_programada)
+    llegada_utc = asegurar_utc(viaje.llegada_estimada)
+    bloqueo_utc = asegurar_utc(viaje.bloqueo_hasta)
+
+    apt_cond = conductor_apto(db, conductor.id, llegada_utc)
+    if not apt_cond.apto:
         raise ErrorNegocio(
-            codigo="VIAJE_CON_VENTAS",
-            detail="No se puede cancelar el viaje porque tiene tiquetes vigentes o reservas activas.",
-            status=409,
-            detalles={
-                "tiquetes_vigentes": tiquetes,
-                "reservas_activas": reservas,
-            },
+            codigo="CONDUCTOR_NO_APTO",
+            detail="El conductor no está habilitado para realizar el viaje.",
+            status=422,
+            detalles={"motivos": apt_cond.motivos},
         )
 
-    viaje.estado = "cancelado"
-    viaje.motivo_cancelacion = motivo
-    viaje.cancelado_por_id = actor_id
-    viaje.cancelado_en = instante_actual
+    max_horas_24h = leer_parametro_horas_24h(db)
+    viajes_cond = _obtener_viajes_conductor_ventana(
+        db,
+        conductor.id,
+        salida_utc,
+        llegada_utc,
+        excluir_viaje_id=viaje.id,
+    )
+    validar_horas_24h(viajes_cond, salida_utc, llegada_utc, max_horas_24h)
+
+    if _tiene_cruce(
+        db,
+        conductor_id=conductor.id,
+        salida=salida_utc,
+        bloqueo=bloqueo_utc,
+        excluir_viaje_id=viaje.id,
+    ):
+        raise ErrorNegocio(
+            codigo="CRUCE_HORARIO_CONDUCTOR",
+            detail="El conductor ya tiene un viaje programado en ese horario.",
+            status=409,
+        )
+
+    conductor_anterior_id = int(viaje.conductor_id)
+    viaje.conductor_id = conductor.id
 
     try:
         registrar_auditoria(
@@ -929,17 +1191,11 @@ def cancelar_viaje(
             usuario_id=actor_id,
             entidad="viaje",
             entidad_id=int(viaje.id),
-            accion="cancelar_viaje",
-            valores_anteriores={"estado": "programado"},
-            valores_nuevos={"estado": "cancelado", "motivo": motivo},
+            accion="cambiar_conductor",
+            valores_anteriores={"conductor_id": conductor_anterior_id},
+            valores_nuevos={"conductor_id": int(conductor.id)},
             creado_en=instante_actual,
             flush=False,
-        )
-        notificar_compradores_viaje(
-            db,
-            viaje=viaje,
-            tipo="viaje_cancelado",
-            extra_carga={"motivo": motivo},
         )
         db.commit()
         db.refresh(viaje)

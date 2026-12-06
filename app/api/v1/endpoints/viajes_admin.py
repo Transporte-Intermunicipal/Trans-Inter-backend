@@ -8,6 +8,10 @@ from app.api.deps import require_roles
 from app.core.database import get_db
 from app.models import Usuario
 from app.schemas.comun import ErrorOut, Pagina
+from app.schemas.tiquetes_reembolsos import (
+    CambiarConductorIn,
+    CancelarViajeResultadoOut,
+)
 from app.schemas.viajes import (
     CancelarViajeIn,
     EstadoViajeLiteral,
@@ -129,9 +133,28 @@ def reprogramar_viaje_admin(
     )
 
 
+@router.patch(
+    "/{viaje_id}/conductor",
+    response_model=ViajeDetalleOut,
+    responses={404: {"model": ErrorOut}, 409: {"model": ErrorOut}, 422: {"model": ErrorOut}},
+)
+def cambiar_conductor_viaje_admin(
+    viaje_id: Annotated[int, Path(gt=0)],
+    datos: CambiarConductorIn,
+    admin_actual: AdminActual,
+    db: DbSession,
+):
+    return viaje_service.cambiar_conductor(
+        db,
+        viaje_id,
+        datos.conductor_id,
+        actor_id=admin_actual.id,
+    )
+
+
 @router.post(
     "/{viaje_id}/cancelar",
-    response_model=ViajeDetalleOut,
+    response_model=CancelarViajeResultadoOut,
     responses={404: {"model": ErrorOut}, 409: {"model": ErrorOut}, 422: {"model": ErrorOut}},
 )
 def cancelar_viaje_admin(
