@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ErrorNegocio, traducir_error_db
 from app.models import Bus, Ruta, Tiquete, Viaje
 from app.schemas.viajes import ViajeDetalleOut, ViajeOut
+from app.services.auditoria_service import registrar_auditoria
 from app.services.viaje_service import construir_viaje_out, leer_parametro_entero
 from app.services.viaje_validaciones import asegurar_utc
 from app.utils.fechas import ZONA_BOGOTA, ahora_utc
@@ -59,6 +60,7 @@ def iniciar_viaje(
     viaje_id: int,
     *,
     ahora: datetime | None = None,
+    actor_id: int | None = None,
 ) -> ViajeDetalleOut:
     """Inicia un viaje programado (programado -> en_curso) validando PAR-09, origen e INV-10."""
     instante_actual = asegurar_utc(ahora) if ahora is not None else ahora_utc()
@@ -140,6 +142,18 @@ def iniciar_viaje(
     viaje.salida_real = instante_actual
 
     try:
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="viaje",
+            entidad_id=int(viaje.id),
+            accion="iniciar_viaje",
+            valores_anteriores={"estado": "programado"},
+            valores_nuevos={"estado": "en_curso"},
+            creado_en=instante_actual,
+            flush=False,
+        )
         db.commit()
         db.refresh(viaje)
     except DBAPIError as error:
@@ -159,6 +173,7 @@ def finalizar_viaje(
     viaje_id: int,
     *,
     ahora: datetime | None = None,
+    actor_id: int | None = None,
 ) -> ViajeDetalleOut:
     """Finaliza un viaje en curso (E7): estado, tiquetes no_presentado y terminal_actual_id."""
     instante_actual = asegurar_utc(ahora) if ahora is not None else ahora_utc()
@@ -201,6 +216,18 @@ def finalizar_viaje(
             update(Bus)
             .where(Bus.id == viaje.bus_id)
             .values(terminal_actual_id=ruta.terminal_destino_id)
+        )
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="viaje",
+            entidad_id=int(viaje.id),
+            accion="finalizar_viaje",
+            valores_anteriores={"estado": "en_curso"},
+            valores_nuevos={"estado": "finalizado"},
+            creado_en=instante_actual,
+            flush=False,
         )
         db.commit()
         db.refresh(viaje)

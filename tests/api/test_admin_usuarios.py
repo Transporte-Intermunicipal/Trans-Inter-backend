@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 from sqlalchemy import delete, select, text, update
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ErrorNegocio
@@ -580,8 +580,15 @@ def test_US20_concurrencia_dos_admins_inactivacion_mutua(engine, app_engine):
         assert ("ok", str(a1_id)) in resultados or ("ok", str(a2_id)) in resultados
     finally:
         with Session(engine) as clean_db:
-            if creados_ids:
-                clean_db.execute(delete(Usuario).where(Usuario.id.in_(creados_ids)))
+            for uid in creados_ids:
+                try:
+                    with clean_db.begin_nested():
+                        clean_db.execute(delete(Usuario).where(Usuario.id == uid))
+                except IntegrityError:
+                    # auditoria es inmutable (ON DELETE RESTRICT); inactivar si queda referenciado
+                    clean_db.execute(
+                        update(Usuario).where(Usuario.id == uid).values(estado="inactivo")
+                    )
             if admins_desactivados_temp:
                 clean_db.execute(
                     update(Usuario)

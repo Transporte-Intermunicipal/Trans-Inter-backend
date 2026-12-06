@@ -1,6 +1,8 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    admin_auditoria,
+    admin_conciliacion,
     admin_parametros,
     admin_usuarios,
     alertas,
@@ -9,6 +11,7 @@ from app.api.v1.endpoints import (
     compras,
     conductores,
     consulta_viajes,
+    pagos,
     politica_reembolso,
     reportes,
     reservas,
@@ -16,6 +19,7 @@ from app.api.v1.endpoints import (
     terminales,
     viajes_admin,
     viajes_operacion,
+    webhooks,
 )
 
 api_router = APIRouter()
@@ -34,8 +38,13 @@ api_router.include_router(viajes_operacion.router)
 api_router.include_router(reservas.router)
 api_router.include_router(compras.router_usuario)
 api_router.include_router(compras.router_admin)
+api_router.include_router(pagos.router_usuario)
+api_router.include_router(pagos.router_admin)
+api_router.include_router(webhooks.router)
 api_router.include_router(admin_usuarios.router)
 api_router.include_router(admin_parametros.router)
 api_router.include_router(politica_reembolso.router_publico)
 api_router.include_router(politica_reembolso.router_admin)
 api_router.include_router(reportes.router)
+api_router.include_router(admin_auditoria.router)
+api_router.include_router(admin_conciliacion.router)

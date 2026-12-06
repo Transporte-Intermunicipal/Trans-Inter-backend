@@ -543,6 +543,57 @@ Módulo de solo lectura exclusivo para `administrador` (`RN-REP-01`, `Cache-Cont
 |---|---|---|
 | `RANGO_FECHAS_INVALIDO` | `422` | `fecha_desde > fecha_hasta` o amplitud mayor a 366 días |
 | `VALIDACION` | `422` | Parámetros de fecha o filtros inválidos |
+## Pagos y pasarela (`/api/v1`)
+
+Módulo de cobros, emisión atómica de tiquetes (`E2`), webhook autenticado por HMAC (`RN-PAG-05`), manejo de casos anómalos (`E3`, `E8`, `E10`, `RN-PAG-10`), bandeja administrativa y worker `expirar_pagos` (`RN-PAG-13`).
+
+### Adaptador común de pasarela y variables de entorno
+
+- **Interfaz `PasarelaPagos`** ([app/gateways/base.py](app/gateways/base.py)): define `iniciar_pago`, `consultar_pago`, `verificar_firma_webhook` y `solicitar_reembolso`, instanciada mediante `obtener_pasarela()` ([app/gateways/factory.py](app/gateways/factory.py)).
+- **Simulador sandbox** ([app/gateways/simulador.py](app/gateways/simulador.py)): sanitiza toda respuesta eliminando claves de tarjeta o CVV (`card_number`, `numero_tarjeta`, `cvv`, `cvc`, `pan`, `token_tarjeta`) antes de persistir `pago.respuesta_pasarela`.
+- **Variables de entorno**:
+  - `PASARELA_PROVIDER`: proveedor activo (`simulador` por defecto).
+  - `PASARELA_WEBHOOK_SECRET`: secreto compartido para firmar/validar webhooks con HMAC-SHA256.
+
+### Firma HMAC del webhook
+
+- `POST /api/v1/webhooks/pasarela` exige la cabecera `X-Pasarela-Signature: sha256=<hex>`, validada en tiempo constante (`hmac.compare_digest`) contra el cuerpo crudo JSON usando `PASARELA_WEBHOOK_SECRET` antes de procesar o confiar en la carga útil (`401 FIRMA_INVALIDA` si falta o no coincide).
+
+### Endpoints y etiquetas OpenAPI
+
+| Método y ruta | Etiqueta | Acceso | Descripción |
+|---|---|---|---|
+| `POST /api/v1/compras/{compra_id}/pagos` | `Pagos` | Dueño | Inicia cobro (`tarjeta` o `pse`), verifica reserva vigente, límite `PAR-10` y ausencia de pago `pendiente` |
+| `GET /api/v1/compras/{compra_id}/pagos` | `Pagos` | Dueño / Admin | Lista intentos ordenados con `puede_reintentar`, `intentos_restantes` y `pago_en_verificacion` |
+| `GET /api/v1/pagos/{id}` | `Pagos` | Dueño / Admin | Detalle de pago sin datos sensibles |
+| `POST /api/v1/webhooks/pasarela` | `Webhooks` | Firma HMAC | Procesa de forma idempotente aprobaciones y rechazos (`E2`, `E3`, `E8`, `E10`, `RN-PAG-10`) |
+| `GET /api/v1/admin/pagos/en-revision` | `Pagos - admin` | `administrador` | Bandeja paginada (`creado_en ASC`) indicando `monto_inconsistente` o `pago_duplicado` |
+| `POST /api/v1/admin/pagos/{id}/validar` | `Pagos - admin` | `administrador` | Valida pago `monto_inconsistente` (`E2` o reembolso `pago_tardio` `E8`) |
+| `POST /api/v1/admin/pagos/{id}/descartar` | `Pagos - admin` | `administrador` | Descarta pago `monto_inconsistente` (`rechazado`) y crea reembolso por `monto_pasarela` |
+
+### Casos anómalos y worker `expirar_pagos`
+
+- **`E3` (rechazos y agotamiento `PAR-10`)**: los rechazos previos mantienen la reserva activa para reintento; al alcanzar `pago_intentos_max`, la reserva pasa a `liberada` (`intentos_agotados`), la compra a `abandonada` y las sillas a `disponible`.
+- **`E8` (pago tardío)**: aprobación cuando la reserva ya cerró sin otro pago aprobado -> pago `aprobado`, sin tiquetes (`compra.pagada_en` queda `NULL`), reembolso `pendiente` con motivo `pago_tardio`.
+- **`RN-PAG-10` (monto inconsistente)**: si `monto_pasarela != compra.total`, el pago pasa a `en_revision` para que el administrador decida validar o descartar (reembolso `monto_inconsistente`).
+- **`E10` (pago duplicado)**: segunda aprobación sobre una compra ya pagada -> pago a `en_revision` y reembolso automático `pago_duplicado`; bloqueado para `/validar` y `/descartar` (`409 PAGO_DUPLICADO_SOLO_REEMBOLSO`).
+- **Worker `expirar_pagos` (`RN-PAG-13`)**: [app/workers/jobs/expirar_pagos.py](app/workers/jobs/expirar_pagos.py) conectado en [app/workers/registry.py](app/workers/registry.py) consulta `consultar_pago` fuera de transacción antes de cerrar pagos vencidos como `expirado` o aplicar `E2`/`E3`/`E8`/`E10`.
+
+## Sesiones y verificación (`/api/v1/auth`)
+
+- **Sesiones revocables (`RN-CUE-09`, `RN-CUE-11`)**: `POST /api/v1/auth/login` y `POST /api/v1/auth/refresh` entregan `access_token` + `refresh_token`, guardando únicamente el digest SHA-256 en `sesion` con vigencia `token_refresh_dias` (`PAR-14`). `POST /auth/logout` revoca el refresh token actual (`204`), `POST /auth/logout-all` revoca todas las sesiones del usuario autenticado (`204`), y `password/change`, `password/reset` e inactivación administrativa revocan sesiones activas.
+- **Verificación de correo (`RN-CUE-14`, `PAR-13`)**: `POST /auth/register` registra en estado `pendiente_verificacion` y encola correo `registro`. `POST /auth/login` con contraseña correcta antes de verificar devuelve `403 CORREO_NO_VERIFICADO` (con contraseña incorrecta mantiene `401 "Credenciales inválidas"`). `POST /auth/verify-email` consume el token atómicamente y `POST /auth/resend-verification` reenvía enlace con respuesta `202` genérica.
+- **Rate limiting por IP (`RN-CUE-15`)**: limitador por ventana deslizante ([app/core/rate_limit.py](app/core/rate_limit.py)) aplicado a `login`, `register`, `password/forgot` y `resend-verification`, configurado con `RATE_LIMIT_ENABLED`, `RATE_LIMIT_AUTH_PER_MINUTE` y `TRUSTED_PROXY_IPS`, devolviendo `429 TOO_MANY_REQUESTS` + `Retry-After`.
+
+## Notificaciones (`/api/v1`, worker `enviar_notificaciones`)
+
+- Cola transaccional `notificacion` ([app/services/notificacion_service.py](app/services/notificacion_service.py)) con plantillas en español para los 7 eventos (`registro`, `recuperacion`, `compra_confirmada`, `cancelacion`, `reembolso`, `viaje_cancelado`, `viaje_reprogramado`), sin revertir operaciones ante fallos SMTP ni exponer contraseñas o datos de tarjeta.
+- El worker [app/workers/jobs/enviar_notificaciones.py](app/workers/jobs/enviar_notificaciones.py) procesa lotes de 50 con `FOR UPDATE SKIP LOCKED`, reintenta hasta 3 veces antes de marcar `fallida` y limpia enlaces con token en `notificacion.carga` (`{"enviado": true}`) tras confirmar el envío (`RN-NOT-03`).
+
+## Auditoría y conciliación (`/api/v1/admin`)
+
+- **Auditoría inmutable (`RN-AUD-01` a `03`)**: [app/services/auditoria_service.py](app/services/auditoria_service.py) registra eventos relevantes dentro de la transacción sanitizando claves sensibles, protegida por `trg_auditoria_inmutable` (`TI003`) y permisos de `trans_inter_app`, y consultable vía `GET /api/v1/admin/auditoria`.
+- **Conciliación (`05` §10)**: [app/services/conciliacion_service.py](app/services/conciliacion_service.py) expone `GET /api/v1/admin/conciliacion` (`C1`–`C8`) y el job horario [app/workers/jobs/conciliacion.py](app/workers/jobs/conciliacion.py) registra alertas en `auditoria` (`actor_tipo = 'sistema'`) cuando detecta anomalías.
 
 ## Pruebas automáticas
 

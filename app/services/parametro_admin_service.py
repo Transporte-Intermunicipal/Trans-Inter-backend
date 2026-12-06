@@ -6,6 +6,7 @@ from app.core.errors import ErrorNegocio
 from app.models import ParametroSistema
 from app.schemas.admin import ParametroUpdateIn
 from app.services.admin_validaciones import validar_valor_parametro
+from app.services.auditoria_service import registrar_auditoria
 from app.utils.fechas import ahora_utc
 
 
@@ -50,16 +51,29 @@ def actualizar_parametro(
             status=404,
         )
 
+    valor_anterior = parametro.valor
     valor_validado = validar_valor_parametro(
         parametro.clave,
         parametro.tipo_dato,
         datos.valor,
     )
+    ahora = ahora_utc()
     parametro.valor = valor_validado
     parametro.actualizado_por_id = actor_id
-    parametro.actualizado_en = ahora_utc()
+    parametro.actualizado_en = ahora
 
     try:
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario",
+            usuario_id=actor_id,
+            entidad="parametro_sistema",
+            entidad_id=0,
+            accion="actualizar_parametro",
+            valores_anteriores={"clave": parametro.clave, "valor": valor_anterior},
+            valores_nuevos={"clave": parametro.clave, "valor": valor_validado},
+            creado_en=ahora,
+        )
         db.commit()
         db.refresh(parametro)
     except IntegrityError as error:

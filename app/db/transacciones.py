@@ -58,3 +58,63 @@ def ejecutar_transaccion(
             raise
         finally:
             db.close()
+
+
+class _SessionNoCloseProxy:
+    """Adapta una sesión existente (p. ej. SAVEPOINT en pruebas) para ejecutar_transaccion."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+        self._nested = (
+            session.begin_nested()
+            if getattr(session, "join_transaction_mode", None) == "create_savepoint"
+            else None
+        )
+
+    def __getattr__(self, name: str):
+        return getattr(self._session, name)
+
+    def commit(self) -> None:
+        if self._nested is not None:
+            if self._nested.is_active:
+                self._nested.commit()
+        else:
+            self._session.commit()
+
+    def rollback(self) -> None:
+        if self._nested is not None:
+            if self._nested.is_active:
+                self._nested.rollback()
+        else:
+            self._session.rollback()
+
+    def close(self) -> None:
+        self._nested = None
+
+
+def ejecutar_en_contexto(
+    db: Session | None,
+    session_factory: Callable[[], Session] | None,
+    fn: Callable[[Session], T],
+    *,
+    lock_timeout_ms: int = 5000,
+    max_reintentos: int = 3,
+    backoff_segundos: Sequence[float] = _BACKOFF_POR_DEFECTO,
+) -> T:
+    """Ejecuta fn dentro de ejecutar_transaccion usando session_factory o proxy sobre db."""
+    if session_factory is not None:
+        return ejecutar_transaccion(
+            session_factory,
+            fn,
+            lock_timeout_ms=lock_timeout_ms,
+            max_reintentos=max_reintentos,
+            backoff_segundos=backoff_segundos,
+        )
+    assert db is not None
+    return ejecutar_transaccion(
+        lambda: _SessionNoCloseProxy(db),  # type: ignore[arg-type]
+        fn,
+        lock_timeout_ms=lock_timeout_ms,
+        max_reintentos=max_reintentos,
+        backoff_segundos=backoff_segundos,
+    )

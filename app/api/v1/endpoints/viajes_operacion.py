@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
 from app.core.database import get_db
+from app.models import Usuario
 from app.schemas.comun import ErrorOut, Pagina
 from app.schemas.viajes import (
     EstadoOperacionLiteral,
@@ -17,6 +18,7 @@ from app.utils.paginacion import Paginacion, obtener_paginacion
 
 DbSession = Annotated[Session, Depends(get_db)]
 PaginacionDep = Annotated[Paginacion, Depends(obtener_paginacion)]
+OperadorActual = Annotated[Usuario, Depends(require_roles("operador", "administrador"))]
 
 
 def _cache_no_store(response: Response) -> None:
@@ -63,9 +65,12 @@ def listar_operacion_viajes(
 )
 def iniciar_viaje_operacion(
     viaje_id: Annotated[int, Path(gt=0)],
+    operador_actual: OperadorActual,
     db: DbSession,
 ):
-    return viaje_operacion_service.iniciar_viaje(db, viaje_id)
+    return viaje_operacion_service.iniciar_viaje(
+        db, viaje_id, actor_id=operador_actual.id
+    )
 
 
 @router.post(
@@ -75,6 +80,9 @@ def iniciar_viaje_operacion(
 )
 def finalizar_viaje_operacion(
     viaje_id: Annotated[int, Path(gt=0)],
+    operador_actual: OperadorActual,
     db: DbSession,
 ):
-    return viaje_operacion_service.finalizar_viaje(db, viaje_id)
+    return viaje_operacion_service.finalizar_viaje(
+        db, viaje_id, actor_id=operador_actual.id
+    )

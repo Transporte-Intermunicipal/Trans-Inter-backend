@@ -1,8 +1,8 @@
 import pytest
 
+from app.core.security import verify_password
 from app.schemas.auth import RegisterRequest
 from app.services.auth_service import AuthServiceError, registrar_usuario
-from app.core.security import verify_password
 
 
 def datos_registro(**cambios):
@@ -44,9 +44,9 @@ def test_register_assigns_passenger_role(db, security_parameters):
     assert usuario.rol == "pasajero"
 
 
-def test_register_assigns_active_status(db, security_parameters):
+def test_register_assigns_pending_verification_status(db, security_parameters):
     usuario = registrar_usuario(db, datos_registro())
-    assert usuario.estado == "activo"
+    assert usuario.estado == "pendiente_verificacion"
 
 
 def test_register_hashes_password(db, security_parameters):
