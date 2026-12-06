@@ -1,5 +1,4 @@
 import logging
-from typing import Any
 from collections.abc import Callable
 from typing import Any, TypeVar
 
@@ -159,7 +158,6 @@ def traducir_error_db(error: DBAPIError) -> ErrorNegocio:
         )
 
     if sqlstate == "23514":
-    if sqlstate in ("23514", "23503"):
         return ErrorNegocio(
             codigo="VALIDACION",
             detail="Los datos incumplen las restricciones de integridad del sistema.",
