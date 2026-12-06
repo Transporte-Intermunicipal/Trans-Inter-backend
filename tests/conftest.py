@@ -1,9 +1,10 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -11,8 +12,8 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import hash_password
 from app.main import app
-from app.models import ParametroSistema, Usuario
-from app.utils.fechas import fijar_reloj
+from app.models import ParametroSistema, PoliticaReembolso, Usuario
+from app.utils.fechas import ahora_utc, fijar_reloj
 
 settings = get_settings()
 database_url = make_url(settings.database_url)
@@ -79,8 +80,17 @@ def db(app_engine):
         connection.close()
 
 
-def _asegurar_parametros(db: Session, parameters: dict[str, str]) -> dict[str, str]:
-    for clave, valor in parameters.items():
+def _asegurar_parametros(
+    db: Session,
+    parameters: dict[str, tuple[str | None, str] | str],
+) -> dict[str, str | None]:
+    resultado: dict[str, str | None] = {}
+    for clave, raw in parameters.items():
+        if isinstance(raw, tuple):
+            valor, tipo_dato = raw
+        else:
+            valor, tipo_dato = raw, "entero"
+
         parametro = db.get(ParametroSistema, clave)
 
         if parametro is None:
@@ -104,11 +114,11 @@ def _asegurar_parametros(db: Session, parameters: dict[str, str]) -> dict[str, s
 @pytest.fixture
 def security_parameters(db):
     parameters = {
-        "password_longitud_min": "8",
-        "login_intentos_max": "5",
-        "login_bloqueo_min": "15",
-        "token_acceso_min": "30",
-        "token_recuperacion_min": "30",
+        "password_longitud_min": ("8", "entero"),
+        "login_intentos_max": ("5", "entero"),
+        "login_bloqueo_min": ("15", "entero"),
+        "token_acceso_min": ("30", "entero"),
+        "token_recuperacion_min": ("30", "entero"),
     }
     return _asegurar_parametros(db, parameters)
 
@@ -132,6 +142,78 @@ def flota_parameters(db):
 
 
 @pytest.fixture
+def admin_parametros_semilla(db):
+    """Garantiza las 23 claves sembradas (PAR-01 a PAR-21) dentro de la transacción."""
+    semillas: dict[str, tuple[str | None, str]] = {
+        "reserva_duracion_min": ("10", "entero"),
+        "pago_gracia_min": ("10", "entero"),
+        "venta_cierre_antes_min": ("30", "entero"),
+        "venta_anticipacion_max_dias": ("7", "entero"),
+        "compra_max_pasajeros": ("5", "entero"),
+        "reservas_activas_max_usuario": ("1", "entero"),
+        "viaje_margen_min": ("30", "entero"),
+        "abordaje_ventana_min": ("60", "entero"),
+        "viaje_inicio_anticipado_max_min": ("15", "entero"),
+        "pago_intentos_max": ("3", "entero"),
+        "reembolso_reintentos_max": ("3", "entero"),
+        "login_intentos_max": ("5", "entero"),
+        "login_bloqueo_min": ("15", "entero"),
+        "token_recuperacion_min": ("30", "entero"),
+        "token_acceso_min": ("30", "entero"),
+        "token_refresh_dias": ("7", "entero"),
+        "password_longitud_min": ("8", "entero"),
+        "conduccion_max_horas_24h": (None, "decimal"),
+        "documentos_alerta_dias": ("30", "entero"),
+        "reprogramacion_umbral_min": ("30", "entero"),
+        "pasarela_espera_max_min": ("10", "entero"),
+        "parada_duracion_min": ("20", "entero"),
+        "licencias_habilitadas": ("C2,C3", "texto"),
+    }
+    return _asegurar_parametros(db, semillas)
+
+
+@pytest.fixture
+def politica_semilla(db):
+    """Garantiza la política vigente base 1440/90, 120/50, 0/0 dentro de la transacción."""
+    vigentes = list(
+        db.scalars(
+            select(PoliticaReembolso)
+            .where(PoliticaReembolso.vigente_hasta.is_(None))
+            .order_by(PoliticaReembolso.minutos_minimos.desc())
+        ).all()
+    )
+    esperada = [(1440, Decimal(90)), (120, Decimal(50)), (0, Decimal(0))]
+    actual = [(fila.minutos_minimos, Decimal(fila.porcentaje)) for fila in vigentes]
+    if actual == esperada:
+        return vigentes
+
+    max_desde = db.scalar(select(func.max(PoliticaReembolso.vigente_desde)))
+    ahora = ahora_utc()
+    if max_desde is not None and ahora <= max_desde:
+        ahora = max_desde + timedelta(microseconds=1)
+
+    if vigentes:
+        db.execute(
+            update(PoliticaReembolso)
+            .where(PoliticaReembolso.vigente_hasta.is_(None))
+            .values(vigente_hasta=ahora)
+        )
+
+    nuevas = [
+        PoliticaReembolso(
+            minutos_minimos=minutos,
+            porcentaje=porcentaje,
+            vigente_desde=ahora,
+            vigente_hasta=None,
+        )
+        for minutos, porcentaje in esperada
+    ]
+    db.add_all(nuevas)
+    db.flush()
+    return nuevas
+
+
+@pytest.fixture
 def reloj_fijo():
     """Fija 'hoy' en Colombia al 2026-12-03 (mediodía en Bogotá) y restaura al salir."""
     fijo = datetime(2026, 12, 3, 17, 0, tzinfo=UTC)
@@ -140,24 +222,6 @@ def reloj_fijo():
         yield fijo.date()
     finally:
         fijar_reloj(None)
-
-
-@pytest.fixture
-def security_parameters(db):
-    parameters = {
-        "password_longitud_min": "8",
-        "login_intentos_max": "5",
-        "login_bloqueo_min": "15",
-        "token_acceso_min": "30",
-        "token_recuperacion_min": "30",
-    }
-    return _asegurar_parametros(db, parameters)
-
-
-@pytest.fixture
-def catalogo_parameters(db):
-    """Garantiza parada_duracion_min = 20 (PAR-20) dentro de la transacción."""
-    return _asegurar_parametros(db, {"parada_duracion_min": "20"})
 
 
 @pytest.fixture
@@ -178,7 +242,13 @@ def correos_enviados(monkeypatch):
 
 
 @pytest.fixture
-def client(db, security_parameters, catalogo_parameters, correos_enviados):
+def client(
+    db,
+    security_parameters,
+    catalogo_parameters,
+    flota_parameters,
+    correos_enviados,
+):
     def override_get_db():
         yield db
 
