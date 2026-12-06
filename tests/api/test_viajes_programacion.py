@@ -3,7 +3,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ErrorNegocio
@@ -922,7 +923,14 @@ def test_VP24_concurrencia_dos_post_mismo_bus_23p01(engine, app_engine):
             clean_db.execute(delete(Conductor).where(Conductor.id.in_(cond_ids)))
             clean_db.execute(delete(Ruta).where(Ruta.id == ruta_id))
             clean_db.execute(delete(Terminal).where(Terminal.id.in_([t1_id, t2_id])))
-            clean_db.execute(delete(Usuario).where(Usuario.id == admin_id))
+            try:
+                with clean_db.begin_nested():
+                    clean_db.execute(delete(Usuario).where(Usuario.id == admin_id))
+            except IntegrityError:
+                # auditoria es inmutable (ON DELETE RESTRICT); inactivar el actor sintetico
+                clean_db.execute(
+                    update(Usuario).where(Usuario.id == admin_id).values(estado="inactivo")
+                )
             if params_creados:
                 clean_db.execute(
                     delete(ParametroSistema).where(ParametroSistema.clave.in_(params_creados))

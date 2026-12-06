@@ -10,9 +10,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.rate_limit import configurar_rate_limiter, resetear_rate_limiter
 from app.core.security import hash_password
 from app.main import app
 from app.models import ParametroSistema, PoliticaReembolso, Usuario
+from app.services import notificacion_service
 from app.utils.fechas import ahora_utc, fijar_reloj
 
 settings = get_settings()
@@ -118,6 +120,7 @@ def security_parameters(db):
         "login_intentos_max": ("5", "entero"),
         "login_bloqueo_min": ("15", "entero"),
         "token_acceso_min": ("30", "entero"),
+        "token_refresh_dias": ("7", "entero"),
         "token_recuperacion_min": ("30", "entero"),
     }
     return _asegurar_parametros(db, parameters)
@@ -279,19 +282,51 @@ def reloj_fijo():
         fijar_reloj(None)
 
 
+@pytest.fixture(autouse=True)
+def reset_rate_limiter_por_prueba():
+    """Aísla contadores de rate limit entre pruebas sin desactivar RN-CUE-15."""
+    configurar_rate_limiter()
+    resetear_rate_limiter()
+    yield
+    resetear_rate_limiter()
+    configurar_rate_limiter()
+
+
 @pytest.fixture
 def correos_enviados(monkeypatch):
     enviados = []
+    encolar_original = notificacion_service.encolar_notificacion
 
-    def correo_falso(destinatario, token):
-        enviados.append({
-            "destinatario": destinatario,
-            "token": token,
-        })
+    def encolar_y_capturar(
+        db,
+        *,
+        tipo: str,
+        destinatario: str,
+        carga: dict,
+        usuario_id: int | None = None,
+    ):
+        notif = encolar_original(
+            db,
+            tipo=tipo,
+            destinatario=destinatario,
+            carga=carga,
+            usuario_id=usuario_id,
+        )
+        enlace = str(carga.get("enlace") or "")
+        token = enlace.split("#token=", 1)[1] if "#token=" in enlace else ""
+        if tipo == "recuperacion":
+            enviados.append(
+                {
+                    "destinatario": destinatario,
+                    "token": token,
+                    "tipo": tipo,
+                }
+            )
+        return notif
 
     monkeypatch.setattr(
-        "app.api.v1.endpoints.auth.enviar_correo_recuperacion",
-        correo_falso,
+        "app.services.auth_service.encolar_notificacion",
+        encolar_y_capturar,
     )
     return enviados
 

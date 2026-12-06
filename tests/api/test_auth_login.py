@@ -1,9 +1,8 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-import app.services.auth_service as auth_service
 from app.core.security import decode_access_token
 from app.models import ParametroSistema
-
+from app.services import auth_service
 
 PASSWORD = "ClaveSegura123"
 
@@ -80,11 +79,11 @@ def test_L05_cinco_fallos_bloquean_cuenta(client, crear_usuario, db):
     assert usuario.intentos_fallidos == 0
     assert usuario.bloqueado_hasta is not None
 
-    ahora = datetime.now(timezone.utc)
+    ahora = datetime.now(UTC)
     bloqueo = usuario.bloqueado_hasta
 
     if bloqueo.tzinfo is None:
-        bloqueo = bloqueo.replace(tzinfo=timezone.utc)
+        bloqueo = bloqueo.replace(tzinfo=UTC)
 
     diferencia = (bloqueo - ahora).total_seconds()
     assert 14 * 60 <= diferencia <= 15 * 60 + 5
@@ -94,7 +93,7 @@ def test_L06_cuenta_bloqueada_rechaza_password_correcta(
     client, crear_usuario, db
 ):
     usuario = crear_usuario(
-        bloqueado_hasta=datetime.now(timezone.utc) + timedelta(minutes=15)
+        bloqueado_hasta=datetime.now(UTC) + timedelta(minutes=15)
     )
 
     respuesta = iniciar_sesion(client, usuario.correo, PASSWORD)
@@ -105,7 +104,7 @@ def test_L06_cuenta_bloqueada_rechaza_password_correcta(
 
 def test_L07_bloqueo_vencido_permite_login(client, crear_usuario, db):
     usuario = crear_usuario(
-        bloqueado_hasta=datetime.now(timezone.utc) - timedelta(minutes=1),
+        bloqueado_hasta=datetime.now(UTC) - timedelta(minutes=1),
         intentos_fallidos=0,
     )
 
@@ -140,15 +139,15 @@ def test_L09_usuario_inactivo_no_puede_iniciar_sesion(client, crear_usuario):
     assert respuesta.json() == {"detail": "Credenciales inválidas"}
 
 
-def test_L10_usuario_pendiente_no_puede_iniciar_sesion(
+def test_L10_usuario_pendiente_rechaza_login_con_403(
     client, crear_usuario
 ):
     usuario = crear_usuario(estado="pendiente_verificacion")
 
     respuesta = iniciar_sesion(client, usuario.correo)
 
-    assert respuesta.status_code == 401
-    assert respuesta.json() == {"detail": "Credenciales inválidas"}
+    assert respuesta.status_code == 403
+    assert respuesta.json()["codigo"] == "CORREO_NO_VERIFICADO"
 
 
 def test_L11_hash_marcador_no_produce_error_500(client, crear_usuario):
