@@ -419,6 +419,45 @@ Incluye programación administrativa, disponibilidad de flota, reprogramación (
 | `BUS_EN_OTRO_VIAJE` / `CONDUCTOR_EN_OTRO_VIAJE` | `409` | `uq_viaje_*_en_curso` (`INV-10`) |
 | `BLOQUEO_AGOTADO` | `503` | `SQLSTATE 55P03` (`lock_timeout`) |
 | `ERROR_INTERNO_BD` | `500` | Violación de invariante `TI001`–`TI021` con log estructurado |
+## Administración (`/api/v1`)
+
+Incluye gestión administrativa (`rol = "administrador"` con `Cache-Control: no-store`) y consulta pública de la política de reembolso:
+
+- `GET /politica-reembolso` (público, `Cache-Control: public, max-age=60`): rangos vigentes ordenados por `minutos_minimos DESC`.
+
+| Endpoint admin | Descripción |
+|---|---|
+| `GET /admin/usuarios` | Lista paginada con filtros `rol`, `estado` y `q` (`nombre, id`) |
+| `GET /admin/usuarios/{id}` | Detalle de usuario sin exponer `password_hash` |
+| `POST /admin/usuarios` | Crea `operador` o `administrador` en estado `activo` (`PAR-15`, `201`) |
+| `PATCH /admin/usuarios/{id}` | Edita parcialmente `nombre` y `telefono` (`extra="forbid"`) |
+| `PATCH /admin/usuarios/{id}/estado` | Cambia estado entre `activo` e `inactivo` con bloqueo `FOR UPDATE` |
+| `GET /admin/parametros` | Lista las 23 claves sembradas ordenadas por `clave` |
+| `GET /admin/parametros/{clave}` | Detalle del parámetro |
+| `PATCH /admin/parametros/{clave}` | Actualiza `valor` validando tipo/rango y guarda `actualizado_por_id` |
+| `GET /admin/politica-reembolso` | Rangos vigentes de reembolso |
+| `GET /admin/politica-reembolso/historial` | Versiones cerradas paginadas (`vigente_desde DESC, minutos_minimos DESC`) |
+| `PUT /admin/politica-reembolso` | Cierra la versión vigente y crea la nueva de forma atómica |
+
+### Códigos de error de Administración
+
+| `codigo` | HTTP | Notas |
+|---|---|---|
+| `USUARIO_NO_ENCONTRADO` | `404` | — |
+| `USUARIO_DUPLICADO` | `409` | Correo (`uq_usuario_correo_lower`) o documento (`uq_usuario_documento`) |
+| `AUTO_DESACTIVACION_PROHIBIDA` | `409` | El administrador intenta inactivar su propia cuenta |
+| `ULTIMO_ADMINISTRADOR_ACTIVO` | `409` | Protección contra inactivación del último administrador activo |
+| `TRANSICION_ESTADO_INVALIDA` | `409` | Transición no permitida (ej. `pendiente_verificacion` a `inactivo`) |
+| `PARAMETRO_NO_ENCONTRADO` | `404` | — |
+| `PARAMETRO_VALOR_REQUERIDO` | `422` | `null` o vacío en parámetros distintos de `conduccion_max_horas_24h` (`PAR-16`) |
+| `PARAMETRO_VALOR_INVALIDO` | `422` | Tipo o rango inválido (incluye cotas de `PAR-05`, `PAR-15`, `PAR-16`, `PAR-21`) |
+| `POLITICA_SIN_RANGO_CERO` | `422` | Falta rango con `minutos_minimos = 0` (`RN-DAT-08`) |
+| `POLITICA_RANGOS_DUPLICADOS` | `422` | Dos rangos con el mismo `minutos_minimos` |
+| `POLITICA_NO_MONOTONA` | `422` | Porcentaje decreciente al aumentar `minutos_minimos` |
+
+### Función reutilizable (`app/services/politica_reembolso_service.py`)
+
+- `calcular_porcentaje_reembolso(db, minutos_restantes) -> Decimal`: devuelve el porcentaje vigente aplicable (`minutos_minimos <= max(0, minutos_restantes)` ordenado descendentemente).
 
 ## Pruebas automáticas
 
