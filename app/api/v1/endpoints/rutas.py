@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
 from app.core.database import get_db
+from app.models import Usuario
 from app.schemas.catalogo import (
     EstadoIn,
     ParadasIn,
@@ -20,6 +21,7 @@ from app.utils.paginacion import Paginacion, obtener_paginacion
 
 DbSession = Annotated[Session, Depends(get_db)]
 PaginacionDep = Annotated[Paginacion, Depends(obtener_paginacion)]
+AdminActual = Annotated[Usuario, Depends(require_roles("administrador"))]
 
 
 def _cache_publico(response: Response) -> None:
@@ -163,9 +165,15 @@ def editar_ruta_admin(
 def cambiar_estado_ruta_admin(
     ruta_id: int,
     datos: EstadoIn,
+    admin_actual: AdminActual,
     db: DbSession,
 ):
-    return ruta_service.cambiar_estado_ruta(db, ruta_id, datos.estado)
+    return ruta_service.cambiar_estado_ruta(
+        db,
+        ruta_id,
+        datos.estado,
+        actor_id=admin_actual.id,
+    )
 
 
 @router_admin.put(
