@@ -5,6 +5,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.workers.jobs.expirar_reservas import ejecutar_expirar_reservas
+
 logger = logging.getLogger(__name__)
 
 JobHandler = Callable[[Callable[[], Session]], Any]
@@ -29,7 +31,7 @@ JOBS_REGISTRADOS: dict[str, WorkerJob] = {
     "expirar_reservas": WorkerJob(
         nombre="expirar_reservas",
         intervalo_segundos=60,
-        handler=_crear_stub("expirar_reservas"),
+        handler=ejecutar_expirar_reservas,
         descripcion="Marca como expiradas las reservas vencidas sin pago vigente (E4).",
     ),
     "expirar_pagos": WorkerJob(
