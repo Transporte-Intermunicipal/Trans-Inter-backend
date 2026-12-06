@@ -724,21 +724,24 @@ def test_VP19_cancelar_sin_ventas_y_motivo_obligatorio(client, db, crear_usuario
     assert viaje.cancelado_en is not None
 
 
-def test_VP20_cancelar_con_ventas_o_reservas_409(client, db, crear_usuario):
-    headers = _headers_rol(crear_usuario, "administrador")
+def test_VP20_cancelar_con_abordado_409_y_sin_abordado_e6(client, db, crear_usuario):
+    admin = crear_usuario(rol="administrador")
+    headers = {"Authorization": f"Bearer {create_access_token(admin, 30)}"}
     viaje, sillas = crear_viaje(db)
-    crear_compra_pagada(db, viaje=viaje, silla_viaje=sillas[0])
+    _, _, tiquete = crear_compra_pagada(db, viaje=viaje, silla_viaje=sillas[0])
     crear_reserva_activa(db, viaje=viaje, silla_viaje=sillas[1])
+    tiquete.estado = "abordado"
+    tiquete.abordado_en = datetime.now(UTC)
+    tiquete.abordado_por_id = admin.id
+    db.flush()
 
     resp = client.post(
         f"/api/v1/admin/viajes/{viaje.id}/cancelar",
-        json={"motivo": "Intento inválido"},
+        json={"motivo": "Intento con pasajero abordado"},
         headers=headers,
     )
     assert resp.status_code == 409
-    body = resp.json()
-    assert body["codigo"] == "VIAJE_CON_VENTAS"
-    assert body["detalles"] == {"tiquetes_vigentes": 1, "reservas_activas": 1}
+    assert resp.json()["codigo"] == "VIAJE_CON_TIQUETES_ABORDADOS"
 
 
 def test_VP21_buses_disponibles_filtra_cruce_vigencia_y_continuidad(

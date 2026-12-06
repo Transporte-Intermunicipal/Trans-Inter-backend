@@ -143,10 +143,14 @@ def test_U09_traducir_error_db_ti001_ti021_a_500_y_log_error(caplog):
             codigo_ti = f"TI{i:03d}"
             assert codigo_ti in TI_MENSAJES
             err = traducir_error_db(_fake_dbapi_error(codigo_ti))
-            assert err.status == 500
-            assert err.codigo == "ERROR_INTERNO_BD"
-            assert err.detalles == {"sqlstate": codigo_ti}
-    assert len(caplog.records) == 21
+            if codigo_ti == "TI014":
+                assert err.status == 409
+                assert err.codigo == "REEMBOLSO_SUPERA_COBRADO"
+            else:
+                assert err.status == 500
+                assert err.codigo == "ERROR_INTERNO_BD"
+                assert err.detalles == {"sqlstate": codigo_ti}
+    assert len(caplog.records) == 20
 
 
 def test_U10_ejecutar_transaccion_reintenta_3_veces_y_propaga_en_3er_fallo():
