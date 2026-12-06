@@ -15,6 +15,7 @@ from app.models import (
     Compra,
     Conductor,
     DetalleReserva,
+    Notificacion,
     Pago,
     Reembolso,
     Reserva,
@@ -665,6 +666,11 @@ def _limpiar_entorno_real(engine, ids: dict) -> None:
         clean_db.execute(delete(Conductor).where(Conductor.id == ids["cond"]))
         clean_db.execute(delete(Ruta).where(Ruta.id == ids["ruta"]))
         clean_db.execute(delete(Terminal).where(Terminal.id.in_([ids["t1"], ids["t2"]])))
+        clean_db.execute(
+            delete(Notificacion).where(
+                Notificacion.usuario_id.in_([ids["usuario"], ids["admin"]])
+            )
+        )
         clean_db.execute(delete(Usuario).where(Usuario.id.in_([ids["usuario"], ids["admin"]])))
         clean_db.commit()
 

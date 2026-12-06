@@ -6,9 +6,11 @@ from app.core.errors import ErrorNegocio, obtener_nombre_restriccion
 from app.core.security import hash_password
 from app.models import Usuario
 from app.schemas.admin import UsuarioAdminIn, UsuarioAdminUpdate
+from app.services.auditoria_service import registrar_auditoria
 from app.services.catalogo_validaciones import normalizar_texto
 from app.services.parametros import obtener_parametro
 from app.services.password_policy import validar_password
+from app.services.sesion_service import revocar_todas_sesiones
 from app.utils.fechas import ahora_utc
 from app.utils.paginacion import Paginacion
 
@@ -88,7 +90,12 @@ def obtener_usuario(db: Session, usuario_id: int) -> Usuario:
     return usuario
 
 
-def crear_usuario(db: Session, datos: UsuarioAdminIn) -> Usuario:
+def crear_usuario(
+    db: Session,
+    datos: UsuarioAdminIn,
+    *,
+    actor_id: int | None = None,
+) -> Usuario:
     """Crea un operador o administrador activo validando PAR-15 y unicidad."""
     longitud_minima = obtener_parametro(db, "password_longitud_min", int)
     try:
@@ -134,6 +141,16 @@ def crear_usuario(db: Session, datos: UsuarioAdminIn) -> Usuario:
     )
     try:
         db.add(usuario)
+        db.flush()
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="usuario",
+            entidad_id=int(usuario.id),
+            accion="crear_usuario",
+            valores_nuevos={"rol": usuario.rol, "estado": usuario.estado},
+        )
         db.commit()
         db.refresh(usuario)
     except IntegrityError as error:
@@ -147,6 +164,8 @@ def editar_usuario(
     db: Session,
     usuario_id: int,
     datos: UsuarioAdminUpdate,
+    *,
+    actor_id: int | None = None,
 ) -> Usuario:
     """Edita parcialmente nombre y teléfono de un usuario existente."""
     usuario = db.scalar(
@@ -159,12 +178,23 @@ def editar_usuario(
             status=404,
         )
 
+    anteriores = {"nombre": usuario.nombre, "telefono": usuario.telefono}
     if "nombre" in datos.model_fields_set and datos.nombre is not None:
         usuario.nombre = datos.nombre
     if "telefono" in datos.model_fields_set:
         usuario.telefono = datos.telefono
     usuario.actualizado_en = ahora_utc()
 
+    registrar_auditoria(
+        db,
+        actor_tipo="usuario" if actor_id is not None else "sistema",
+        usuario_id=actor_id,
+        entidad="usuario",
+        entidad_id=int(usuario.id),
+        accion="editar_usuario",
+        valores_anteriores=anteriores,
+        valores_nuevos={"nombre": usuario.nombre, "telefono": usuario.telefono},
+    )
     db.commit()
     db.refresh(usuario)
     return usuario
@@ -250,8 +280,23 @@ def cambiar_estado_usuario(
             status=409,
         )
 
+    estado_anterior = usuario.estado
+    ahora = ahora_utc()
     usuario.estado = nuevo_estado
-    usuario.actualizado_en = ahora_utc()
+    usuario.actualizado_en = ahora
+    if nuevo_estado == "inactivo":
+        revocar_todas_sesiones(db, usuario.id, ahora=ahora)
+    registrar_auditoria(
+        db,
+        actor_tipo="usuario",
+        usuario_id=actor_id,
+        entidad="usuario",
+        entidad_id=int(usuario.id),
+        accion="cambiar_estado_usuario",
+        valores_anteriores={"estado": estado_anterior},
+        valores_nuevos={"estado": nuevo_estado},
+        creado_en=ahora,
+    )
     db.commit()
     db.refresh(usuario)
     return usuario

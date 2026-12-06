@@ -79,9 +79,45 @@ class UserResponse(BaseModel):
 
 class TokenResponse(BaseModel):
     access_token: str
+    refresh_token: str = ""
     token_type: str = "bearer"
     expires_in: int
     usuario: UserResponse
+
+
+class TokenPairOut(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    usuario: UserResponse | None = None
+
+
+class RefreshIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(min_length=1)
+
+
+class VerifyEmailIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1)
+
+
+class VerifyEmailOut(BaseModel):
+    detail: str
+
+
+class ResendVerificationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    correo: EmailStr
+
+    @field_validator("correo")
+    @classmethod
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().lower()
 
 
 class ForgotPasswordRequest(BaseModel):

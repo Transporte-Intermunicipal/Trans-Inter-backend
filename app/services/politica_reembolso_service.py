@@ -12,6 +12,7 @@ from app.schemas.admin import (
     RangoPoliticaOut,
 )
 from app.services.admin_validaciones import validar_rangos_politica
+from app.services.auditoria_service import registrar_auditoria
 from app.utils.fechas import ahora_utc
 from app.utils.paginacion import Paginacion
 
@@ -69,6 +70,8 @@ def listar_historial(
 def reemplazar_vigente(
     db: Session,
     datos: PoliticaReembolsoIn,
+    *,
+    actor_id: int | None = None,
 ) -> PoliticaReembolsoOut:
     """Cierra la política vigente y abre la nueva en una sola transacción serializada."""
     rangos_validados = validar_rangos_politica(datos.rangos)
@@ -77,6 +80,18 @@ def reemplazar_vigente(
         text("SELECT pg_advisory_xact_lock(:clave)"),
         {"clave": _POLITICA_ADVISORY_LOCK_KEY},
     )
+
+    anteriores_rows = list(
+        db.scalars(
+            select(PoliticaReembolso)
+            .where(PoliticaReembolso.vigente_hasta.is_(None))
+            .order_by(PoliticaReembolso.minutos_minimos.desc())
+        ).all()
+    )
+    anteriores = [
+        {"minutos_minimos": int(r.minutos_minimos), "porcentaje": str(r.porcentaje)}
+        for r in anteriores_rows
+    ]
 
     max_vigente_desde = db.scalar(select(func.max(PoliticaReembolso.vigente_desde)))
     ahora = ahora_utc()
@@ -99,6 +114,23 @@ def reemplazar_vigente(
         for minutos_minimos, porcentaje in rangos_validados
     ]
     db.add_all(nuevas)
+    db.flush()
+    registrar_auditoria(
+        db,
+        actor_tipo="usuario" if actor_id is not None else "sistema",
+        usuario_id=actor_id,
+        entidad="politica_reembolso",
+        entidad_id=int(nuevas[0].id),
+        accion="reemplazar_politica",
+        valores_anteriores={"rangos": anteriores},
+        valores_nuevos={
+            "rangos": [
+                {"minutos_minimos": int(m), "porcentaje": str(p)}
+                for m, p in rangos_validados
+            ]
+        },
+        creado_en=ahora,
+    )
     db.commit()
     for fila in nuevas:
         db.refresh(fila)

@@ -557,6 +557,22 @@ Módulo de cobros, emisión atómica de tiquetes (`E2`), webhook autenticado por
 - **`E10` (pago duplicado)**: segunda aprobación sobre una compra ya pagada -> pago a `en_revision` y reembolso automático `pago_duplicado`; bloqueado para `/validar` y `/descartar` (`409 PAGO_DUPLICADO_SOLO_REEMBOLSO`).
 - **Worker `expirar_pagos` (`RN-PAG-13`)**: [app/workers/jobs/expirar_pagos.py](app/workers/jobs/expirar_pagos.py) conectado en [app/workers/registry.py](app/workers/registry.py) consulta `consultar_pago` fuera de transacción antes de cerrar pagos vencidos como `expirado` o aplicar `E2`/`E3`/`E8`/`E10`.
 
+## Sesiones y verificación (`/api/v1/auth`)
+
+- **Sesiones revocables (`RN-CUE-09`, `RN-CUE-11`)**: `POST /api/v1/auth/login` y `POST /api/v1/auth/refresh` entregan `access_token` + `refresh_token`, guardando únicamente el digest SHA-256 en `sesion` con vigencia `token_refresh_dias` (`PAR-14`). `POST /auth/logout` revoca el refresh token actual (`204`), `POST /auth/logout-all` revoca todas las sesiones del usuario autenticado (`204`), y `password/change`, `password/reset` e inactivación administrativa revocan sesiones activas.
+- **Verificación de correo (`RN-CUE-14`, `PAR-13`)**: `POST /auth/register` registra en estado `pendiente_verificacion` y encola correo `registro`. `POST /auth/login` con contraseña correcta antes de verificar devuelve `403 CORREO_NO_VERIFICADO` (con contraseña incorrecta mantiene `401 "Credenciales inválidas"`). `POST /auth/verify-email` consume el token atómicamente y `POST /auth/resend-verification` reenvía enlace con respuesta `202` genérica.
+- **Rate limiting por IP (`RN-CUE-15`)**: limitador por ventana deslizante ([app/core/rate_limit.py](app/core/rate_limit.py)) aplicado a `login`, `register`, `password/forgot` y `resend-verification`, configurado con `RATE_LIMIT_ENABLED`, `RATE_LIMIT_AUTH_PER_MINUTE` y `TRUSTED_PROXY_IPS`, devolviendo `429 TOO_MANY_REQUESTS` + `Retry-After`.
+
+## Notificaciones (`/api/v1`, worker `enviar_notificaciones`)
+
+- Cola transaccional `notificacion` ([app/services/notificacion_service.py](app/services/notificacion_service.py)) con plantillas en español para los 7 eventos (`registro`, `recuperacion`, `compra_confirmada`, `cancelacion`, `reembolso`, `viaje_cancelado`, `viaje_reprogramado`), sin revertir operaciones ante fallos SMTP ni exponer contraseñas o datos de tarjeta.
+- El worker [app/workers/jobs/enviar_notificaciones.py](app/workers/jobs/enviar_notificaciones.py) procesa lotes de 50 con `FOR UPDATE SKIP LOCKED`, reintenta hasta 3 veces antes de marcar `fallida` y limpia enlaces con token en `notificacion.carga` (`{"enviado": true}`) tras confirmar el envío (`RN-NOT-03`).
+
+## Auditoría y conciliación (`/api/v1/admin`)
+
+- **Auditoría inmutable (`RN-AUD-01` a `03`)**: [app/services/auditoria_service.py](app/services/auditoria_service.py) registra eventos relevantes dentro de la transacción sanitizando claves sensibles, protegida por `trg_auditoria_inmutable` (`TI003`) y permisos de `trans_inter_app`, y consultable vía `GET /api/v1/admin/auditoria`.
+- **Conciliación (`05` §10)**: [app/services/conciliacion_service.py](app/services/conciliacion_service.py) expone `GET /api/v1/admin/conciliacion` (`C1`–`C8`) y el job horario [app/workers/jobs/conciliacion.py](app/workers/jobs/conciliacion.py) registra alertas en `auditoria` (`actor_tipo = 'sistema'`) cuando detecta anomalías.
+
 ## Pruebas automáticas
 
 Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):

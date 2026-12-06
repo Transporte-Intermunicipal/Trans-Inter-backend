@@ -9,6 +9,7 @@ from app.models import Bus, Silla, Terminal, Viaje
 from app.schemas.catalogo import TerminalResumen
 from app.schemas.flota import BusDetalleOut, BusIn, BusOut, BusUpdate
 from app.services import documento_bus_service
+from app.services.auditoria_service import registrar_auditoria
 from app.services.catalogo_validaciones import normalizar_texto
 from app.services.flota_validaciones import generar_sillas
 from app.utils.paginacion import Paginacion
@@ -201,6 +202,7 @@ def crear_bus(
     datos: BusIn,
     *,
     hoy: date | None = None,
+    actor_id: int | None = None,
 ) -> BusDetalleOut:
     """Crea un bus y genera sus sillas atómicamente en una sola transacción."""
     terminal = _validar_terminal_activa(db, datos.terminal_actual_id)
@@ -222,6 +224,15 @@ def crear_bus(
         db.add(bus)
         db.flush()
         _insertar_sillas(db, bus.id, datos.capacidad)
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="bus",
+            entidad_id=int(bus.id),
+            accion="crear_bus",
+            valores_nuevos={"placa": bus.placa, "estado": bus.estado},
+        )
         db.commit()
         db.refresh(bus)
     except IntegrityError as error:
@@ -240,6 +251,7 @@ def editar_bus(
     datos: BusUpdate,
     *,
     hoy: date | None = None,
+    actor_id: int | None = None,
 ) -> BusDetalleOut:
     """Edita parcialmente placa y/o modelo del bus."""
     bus = db.scalar(select(Bus).where(Bus.id == bus_id).with_for_update())
@@ -250,6 +262,7 @@ def editar_bus(
             status=404,
         )
 
+    anteriores = {"placa": bus.placa, "modelo": bus.modelo}
     if datos.placa is not None and datos.placa != bus.placa:
         duplicado = db.scalar(
             select(Bus.id).where(Bus.placa == datos.placa, Bus.id != bus.id).limit(1)
@@ -266,6 +279,16 @@ def editar_bus(
         bus.modelo = datos.modelo
 
     try:
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="bus",
+            entidad_id=int(bus.id),
+            accion="editar_bus",
+            valores_anteriores=anteriores,
+            valores_nuevos={"placa": bus.placa, "modelo": bus.modelo},
+        )
         db.commit()
         db.refresh(bus)
     except IntegrityError as error:
@@ -282,6 +305,7 @@ def cambiar_estado_bus(
     nuevo_estado: str,
     *,
     hoy: date | None = None,
+    actor_id: int | None = None,
 ) -> BusDetalleOut:
     """Cambia el estado del bus protegiendo viajes futuros o en curso."""
     bus = db.scalar(select(Bus).where(Bus.id == bus_id).with_for_update())
@@ -305,7 +329,18 @@ def cambiar_estado_bus(
                         "viajes_en_curso": viajes_en_curso,
                     },
                 )
+        estado_anterior = bus.estado
         bus.estado = nuevo_estado
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario" if actor_id is not None else "sistema",
+            usuario_id=actor_id,
+            entidad="bus",
+            entidad_id=int(bus.id),
+            accion="cambiar_estado_bus",
+            valores_anteriores={"estado": estado_anterior},
+            valores_nuevos={"estado": nuevo_estado},
+        )
         db.commit()
         db.refresh(bus)
 

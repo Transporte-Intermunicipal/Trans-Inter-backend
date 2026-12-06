@@ -139,9 +139,10 @@ def detalle_ruta_admin(
 )
 def crear_ruta_admin(
     datos: RutaIn,
+    admin_actual: AdminActual,
     db: DbSession,
 ):
-    return ruta_service.crear_ruta(db, datos)
+    return ruta_service.crear_ruta(db, datos, actor_id=admin_actual.id)
 
 
 @router_admin.patch(
@@ -152,9 +153,10 @@ def crear_ruta_admin(
 def editar_ruta_admin(
     ruta_id: int,
     datos: RutaUpdate,
+    admin_actual: AdminActual,
     db: DbSession,
 ):
-    return ruta_service.editar_ruta(db, ruta_id, datos)
+    return ruta_service.editar_ruta(db, ruta_id, datos, actor_id=admin_actual.id)
 
 
 @router_admin.patch(

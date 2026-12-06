@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
 from app.core.database import get_db
+from app.models import Usuario
 from app.schemas.comun import ErrorOut, Pagina
 from app.schemas.flota import (
     ConductorDetalleOut,
@@ -24,6 +25,7 @@ from app.utils.paginacion import Paginacion, obtener_paginacion
 DbSession = Annotated[Session, Depends(get_db)]
 PaginacionDep = Annotated[Paginacion, Depends(obtener_paginacion)]
 HoyDep = Annotated[date, Depends(hoy_bogota)]
+AdminActual = Annotated[Usuario, Depends(require_roles("administrador"))]
 
 
 def _cache_admin(response: Response) -> None:
@@ -102,10 +104,13 @@ def detalle_conductor_admin(
 )
 def crear_conductor_admin(
     datos: ConductorIn,
+    admin_actual: AdminActual,
     db: DbSession,
     hoy: HoyDep,
 ):
-    return conductor_service.crear_conductor(db, datos, hoy=hoy)
+    return conductor_service.crear_conductor(
+        db, datos, hoy=hoy, actor_id=admin_actual.id
+    )
 
 
 @router.patch(
@@ -116,10 +121,13 @@ def crear_conductor_admin(
 def editar_conductor_admin(
     conductor_id: int,
     datos: ConductorUpdate,
+    admin_actual: AdminActual,
     db: DbSession,
     hoy: HoyDep,
 ):
-    return conductor_service.editar_conductor(db, conductor_id, datos, hoy=hoy)
+    return conductor_service.editar_conductor(
+        db, conductor_id, datos, hoy=hoy, actor_id=admin_actual.id
+    )
 
 
 @router.patch(
@@ -130,6 +138,7 @@ def editar_conductor_admin(
 def cambiar_estado_conductor_admin(
     conductor_id: int,
     datos: EstadoConductorIn,
+    admin_actual: AdminActual,
     db: DbSession,
     hoy: HoyDep,
 ):
@@ -138,4 +147,5 @@ def cambiar_estado_conductor_admin(
         conductor_id,
         datos.estado,
         hoy=hoy,
+        actor_id=admin_actual.id,
     )

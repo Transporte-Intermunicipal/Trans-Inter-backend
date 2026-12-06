@@ -35,6 +35,8 @@ from app.schemas.viajes import (
     ViajeOut,
     ViajeUpdate,
 )
+from app.services.auditoria_service import registrar_auditoria
+from app.services.notificacion_service import notificar_compradores_viaje
 from app.services.parametros import obtener_parametro
 from app.services.viaje_validaciones import (
     asegurar_utc,
@@ -530,6 +532,17 @@ def programar_viaje(
                 for silla_id in sillas_ids
             ]
         )
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario",
+            usuario_id=actor_id,
+            entidad="viaje",
+            entidad_id=int(viaje.id),
+            accion="programar_viaje",
+            valores_nuevos={"estado": "programado", "ruta_id": int(viaje.ruta_id)},
+            creado_en=instante_actual,
+            flush=False,
+        )
         db.commit()
         db.refresh(viaje)
     except DBAPIError as error:
@@ -825,6 +838,29 @@ def reprogramar_viaje(
                 usuario_id=actor_id,
             )
         )
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario",
+            usuario_id=actor_id,
+            entidad="viaje",
+            entidad_id=int(viaje.id),
+            accion="reprogramar_viaje",
+            valores_anteriores={"salida_programada": salida_anterior.isoformat()},
+            valores_nuevos={"salida_programada": salida_nueva.isoformat()},
+            creado_en=instante_actual,
+            flush=False,
+        )
+        if habilita_reembolso:
+            notificar_compradores_viaje(
+                db,
+                viaje=viaje,
+                tipo="viaje_reprogramado",
+                extra_carga={
+                    "salida_anterior": salida_anterior.isoformat(),
+                    "salida_nueva": salida_nueva.isoformat(),
+                    "motivo": datos.motivo,
+                },
+            )
         db.commit()
         db.refresh(viaje)
     except DBAPIError as error:
@@ -887,6 +923,24 @@ def cancelar_viaje(
     viaje.cancelado_en = instante_actual
 
     try:
+        registrar_auditoria(
+            db,
+            actor_tipo="usuario",
+            usuario_id=actor_id,
+            entidad="viaje",
+            entidad_id=int(viaje.id),
+            accion="cancelar_viaje",
+            valores_anteriores={"estado": "programado"},
+            valores_nuevos={"estado": "cancelado", "motivo": motivo},
+            creado_en=instante_actual,
+            flush=False,
+        )
+        notificar_compradores_viaje(
+            db,
+            viaje=viaje,
+            tipo="viaje_cancelado",
+            extra_carga={"motivo": motivo},
+        )
         db.commit()
         db.refresh(viaje)
     except DBAPIError as error:

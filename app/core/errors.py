@@ -91,11 +91,13 @@ class ErrorNegocio(Exception):
         detail: str,
         status: int = 400,
         detalles: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         self.codigo = codigo
         self.detail = detail
         self.status = status
         self.detalles = detalles
+        self.headers = headers
         super().__init__(detail)
 
 
@@ -247,7 +249,11 @@ def registrar_manejadores_error(app: FastAPI) -> None:
         }
         if exc.detalles is not None:
             contenido["detalles"] = exc.detalles
-        return JSONResponse(status_code=exc.status, content=contenido)
+        return JSONResponse(
+            status_code=exc.status,
+            content=contenido,
+            headers=exc.headers,
+        )
 
     @app.exception_handler(DBAPIError)
     async def manejar_error_dbapi(

@@ -77,9 +77,10 @@ def obtener_usuario_admin(
 )
 def crear_usuario_admin(
     datos: UsuarioAdminIn,
+    admin_actual: AdminActual,
     db: DbSession,
 ):
-    return usuario_admin_service.crear_usuario(db, datos)
+    return usuario_admin_service.crear_usuario(db, datos, actor_id=admin_actual.id)
 
 
 @router.patch(
@@ -90,9 +91,12 @@ def crear_usuario_admin(
 def editar_usuario_admin(
     usuario_id: Annotated[int, Path(gt=0)],
     datos: UsuarioAdminUpdate,
+    admin_actual: AdminActual,
     db: DbSession,
 ):
-    return usuario_admin_service.editar_usuario(db, usuario_id, datos)
+    return usuario_admin_service.editar_usuario(
+        db, usuario_id, datos, actor_id=admin_actual.id
+    )
 
 
 @router.patch(
