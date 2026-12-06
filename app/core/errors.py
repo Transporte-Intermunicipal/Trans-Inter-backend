@@ -1,11 +1,15 @@
 import logging
 from typing import Any
+from collections.abc import Callable
+from typing import Any, TypeVar
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 TI_MENSAJES: dict[str, str] = {
     "TI001": "Transición de estado no permitida.",
@@ -155,6 +159,7 @@ def traducir_error_db(error: DBAPIError) -> ErrorNegocio:
         )
 
     if sqlstate == "23514":
+    if sqlstate in ("23514", "23503"):
         return ErrorNegocio(
             codigo="VALIDACION",
             detail="Los datos incumplen las restricciones de integridad del sistema.",
@@ -209,6 +214,27 @@ def traducir_error_db(error: DBAPIError) -> ErrorNegocio:
     )
 
 
+def ejecutar_con_reintento(
+    operacion: Callable[[], T],
+    *,
+    on_retry: Callable[[], None] | None = None,
+    max_reintentos: int = 3,
+) -> T:
+    """Reintenta operaciones ante deadlock (40P01) o serialización (40001)."""
+    intento = 0
+    while True:
+        try:
+            return operacion()
+        except DBAPIError as error:
+            sqlstate = obtener_sqlstate(error)
+            if sqlstate in ("40P01", "40001") and intento < max_reintentos - 1:
+                intento += 1
+                if on_retry is not None:
+                    on_retry()
+                continue
+            raise
+
+
 def registrar_manejadores_error(app: FastAPI) -> None:
     """Registra manejadores globales para ErrorNegocio y DBAPIError."""
 
@@ -244,6 +270,7 @@ __all__ = [
     "TI_MENSAJES",
     "ErrorNegocio",
     "IntegrityError",
+    "ejecutar_con_reintento",
     "obtener_nombre_restriccion",
     "obtener_sqlstate",
     "registrar_manejadores_error",

@@ -403,6 +403,84 @@ Runner independiente para las 5 tareas periódicas de `05` §9.4 (`expirar_reser
 python -m app.workers.runner
 python -m app.workers.runner --once expirar_reservas
 ```
+## Viajes (`/api/v1`)
+
+Incluye programación administrativa, disponibilidad de flota, reprogramación (`reprogramacion_viaje`), operación en tiempo real (`operador`/`administrador`) y cierre automático de viajes futuros sin ventas al desactivar una ruta (`RN-RUT-09`).
+
+| Endpoint | Descripción |
+|---|---|
+| `GET /admin/viajes` | Lista paginada con filtros `estado`, `ruta_id`, `bus_id`, `conductor_id`, `fecha_desde`, `fecha_hasta` |
+| `GET /admin/viajes/{id}` | Detalle completo con indicadores derivados (`retraso_min`, `en_riesgo`, `venta_abierta`) e historial |
+| `POST /admin/viajes` | Programa viaje validando vigencias, continuidad geográfica, `PAR-16` y generando `silla_viaje` (`201`) |
+| `PATCH /admin/viajes/{id}` | Edita `bus_id`, `conductor_id` o `llegada_estimada` si no tiene ventas ni reservas activas |
+| `POST /admin/viajes/{id}/reprogramar` | Cambia horario (`E9`), recalcula `bloqueo_hasta`, registra `reprogramacion_viaje` y evalúa `PAR-18` |
+| `POST /admin/viajes/{id}/cancelar` | Cancela viaje `programado` sin ventas ni reservas activas con `motivo` obligatorio |
+| `GET /admin/viajes/{id}/reprogramaciones` | Historial de reprogramaciones ordenado por `creado_en DESC` |
+| `GET /admin/buses/disponibles` | Buses `activo` sin cruce, con documentos vigentes y continuidad geográfica para `ruta_id` |
+| `GET /admin/conductores/disponibles` | Conductores `activo`, aptos (`PAR-21`), sin cruce y dentro de `PAR-16` |
+| `GET /operacion/viajes` | Tablero operativo paginado (`programado`, `en_curso`) con filtros `estado`, `fecha`, `terminal_origen_id` |
+| `POST /operacion/viajes/{id}/iniciar` | Inicia viaje (`programado` → `en_curso`, `PAR-09`, bus en terminal origen, `INV-10`) |
+| `POST /operacion/viajes/{id}/finalizar` | Finaliza viaje (`E7`), pasa tiquetes `emitido` a `no_presentado` y mueve `bus.terminal_actual_id` |
+
+### Códigos de error de Viajes y SQLSTATE
+
+| `codigo` | HTTP | Notas |
+|---|---|---|
+| `VIAJE_NO_ENCONTRADO` | `404` | — |
+| `RUTA_NO_ENCONTRADA` / `RUTA_INACTIVA` | `422` | — |
+| `BUS_NO_ENCONTRADO` / `BUS_NO_ACTIVO` | `422` | — |
+| `BUS_DOCUMENTOS_NO_VIGENTES` | `422` | `detalles.fallos` |
+| `CONDUCTOR_NO_ENCONTRADO` / `CONDUCTOR_NO_APTO` | `422` | `detalles.motivos` |
+| `HORARIO_INVALIDO` | `422` | Salida pasada o sin zona horaria, `llegada <= salida`, o `salida_nueva == salida_anterior` |
+| `HORAS_CONDUCCION_EXCEDIDAS` | `422` | `PAR-16` en ventana móvil de 24 h (`detalles.max_horas_24h`, `horas_acumuladas`) |
+| `CRUCE_HORARIO_BUS` / `CRUCE_HORARIO_CONDUCTOR` | `409` | Solapamiento o `ex_viaje_*_sin_cruce` (`SQLSTATE 23P01`) |
+| `CONTINUIDAD_GEOGRAFICA_INVALIDA` | `409` | `detalles.terminal_esperada_id`, `terminal_origen_id` |
+| `VIAJE_CON_VENTAS` | `409` | `detalles.tiquetes_vigentes`, `reservas_activas` |
+| `VIAJE_ESTADO_INVALIDO` | `409` | Estado incompatible con editar, cancelar, reprogramar, iniciar o finalizar |
+| `INICIO_MUY_ANTICIPADO` | `409` | Antes de `salida_programada - PAR-09` |
+| `BUS_NO_EN_TERMINAL_ORIGEN` | `409` | El bus no se encuentra en la terminal de origen |
+| `BUS_EN_OTRO_VIAJE` / `CONDUCTOR_EN_OTRO_VIAJE` | `409` | `uq_viaje_*_en_curso` (`INV-10`) |
+| `BLOQUEO_AGOTADO` | `503` | `SQLSTATE 55P03` (`lock_timeout`) |
+| `ERROR_INTERNO_BD` | `500` | Violación de invariante `TI001`–`TI021` con log estructurado |
+## Administración (`/api/v1`)
+
+Incluye gestión administrativa (`rol = "administrador"` con `Cache-Control: no-store`) y consulta pública de la política de reembolso:
+
+- `GET /politica-reembolso` (público, `Cache-Control: public, max-age=60`): rangos vigentes ordenados por `minutos_minimos DESC`.
+
+| Endpoint admin | Descripción |
+|---|---|
+| `GET /admin/usuarios` | Lista paginada con filtros `rol`, `estado` y `q` (`nombre, id`) |
+| `GET /admin/usuarios/{id}` | Detalle de usuario sin exponer `password_hash` |
+| `POST /admin/usuarios` | Crea `operador` o `administrador` en estado `activo` (`PAR-15`, `201`) |
+| `PATCH /admin/usuarios/{id}` | Edita parcialmente `nombre` y `telefono` (`extra="forbid"`) |
+| `PATCH /admin/usuarios/{id}/estado` | Cambia estado entre `activo` e `inactivo` con bloqueo `FOR UPDATE` |
+| `GET /admin/parametros` | Lista las 23 claves sembradas ordenadas por `clave` |
+| `GET /admin/parametros/{clave}` | Detalle del parámetro |
+| `PATCH /admin/parametros/{clave}` | Actualiza `valor` validando tipo/rango y guarda `actualizado_por_id` |
+| `GET /admin/politica-reembolso` | Rangos vigentes de reembolso |
+| `GET /admin/politica-reembolso/historial` | Versiones cerradas paginadas (`vigente_desde DESC, minutos_minimos DESC`) |
+| `PUT /admin/politica-reembolso` | Cierra la versión vigente y crea la nueva de forma atómica |
+
+### Códigos de error de Administración
+
+| `codigo` | HTTP | Notas |
+|---|---|---|
+| `USUARIO_NO_ENCONTRADO` | `404` | — |
+| `USUARIO_DUPLICADO` | `409` | Correo (`uq_usuario_correo_lower`) o documento (`uq_usuario_documento`) |
+| `AUTO_DESACTIVACION_PROHIBIDA` | `409` | El administrador intenta inactivar su propia cuenta |
+| `ULTIMO_ADMINISTRADOR_ACTIVO` | `409` | Protección contra inactivación del último administrador activo |
+| `TRANSICION_ESTADO_INVALIDA` | `409` | Transición no permitida (ej. `pendiente_verificacion` a `inactivo`) |
+| `PARAMETRO_NO_ENCONTRADO` | `404` | — |
+| `PARAMETRO_VALOR_REQUERIDO` | `422` | `null` o vacío en parámetros distintos de `conduccion_max_horas_24h` (`PAR-16`) |
+| `PARAMETRO_VALOR_INVALIDO` | `422` | Tipo o rango inválido (incluye cotas de `PAR-05`, `PAR-15`, `PAR-16`, `PAR-21`) |
+| `POLITICA_SIN_RANGO_CERO` | `422` | Falta rango con `minutos_minimos = 0` (`RN-DAT-08`) |
+| `POLITICA_RANGOS_DUPLICADOS` | `422` | Dos rangos con el mismo `minutos_minimos` |
+| `POLITICA_NO_MONOTONA` | `422` | Porcentaje decreciente al aumentar `minutos_minimos` |
+
+### Función reutilizable (`app/services/politica_reembolso_service.py`)
+
+- `calcular_porcentaje_reembolso(db, minutos_restantes) -> Decimal`: devuelve el porcentaje vigente aplicable (`minutos_minimos <= max(0, minutos_restantes)` ordenado descendentemente).
 
 ## Pruebas automáticas
 

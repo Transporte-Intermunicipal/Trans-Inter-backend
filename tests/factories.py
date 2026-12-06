@@ -14,6 +14,7 @@ from app.models import (
     DocumentoBus,
     Pago,
     ParadaRuta,
+    PoliticaReembolso,
     Reserva,
     Ruta,
     Silla,
@@ -177,6 +178,26 @@ def crear_documento_bus(
     db.add(doc)
     db.flush()
     return doc
+
+
+def crear_bus_apto(
+    db: Session,
+    terminal_actual: Terminal | None = None,
+    capacidad: int = 4,
+    dias_vigencia: int = 365,
+    **datos_bus,
+) -> tuple[Bus, list[Silla]]:
+    """Crea un bus activo con sillas y sus 3 documentos vigentes."""
+    bus, sillas = crear_bus_con_sillas(
+        db,
+        terminal_actual=terminal_actual,
+        cantidad_sillas=capacidad,
+        **datos_bus,
+    )
+    venc = hoy_bogota() + timedelta(days=dias_vigencia)
+    for tipo in ("soat", "revision_tecnomecanica", "tarjeta_operacion"):
+        crear_documento_bus(db, bus=bus, tipo=tipo, fecha_vencimiento=venc)
+    return bus, sillas
 
 
 def crear_viaje(
@@ -351,3 +372,28 @@ def crear_compra_pagada(
     db.add(tiquete)
     db.flush()
     return compra, pago, tiquete
+
+
+def crear_politica_reembolso(
+    db: Session,
+    rangos: list[tuple[int, Decimal | int]] | None = None,
+    *,
+    vigente_desde: datetime | None = None,
+    vigente_hasta: datetime | None = None,
+) -> list[PoliticaReembolso]:
+    """Inserta rangos de política de reembolso en la sesión actual."""
+    if rangos is None:
+        rangos = [(1440, 90), (120, 50), (0, 0)]
+    marca = vigente_desde or datetime.now(UTC)
+    filas = [
+        PoliticaReembolso(
+            minutos_minimos=minutos,
+            porcentaje=Decimal(porcentaje),
+            vigente_desde=marca,
+            vigente_hasta=vigente_hasta,
+        )
+        for minutos, porcentaje in rangos
+    ]
+    db.add_all(filas)
+    db.flush()
+    return filas

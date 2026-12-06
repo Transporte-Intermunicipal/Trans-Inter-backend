@@ -3,7 +3,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from app.core.errors import ErrorNegocio, obtener_nombre_restriccion
-from app.models import Compra, ParadaRuta, Reserva, Ruta, Terminal, Viaje
+from app.models import (
+    Compra,
+    ParadaRuta,
+    Reserva,
+    Ruta,
+    Terminal,
+    Tiquete,
+    Usuario,
+    Viaje,
+)
 from app.schemas.catalogo import (
     ParadaOut,
     ParadasIn,
@@ -19,6 +28,7 @@ from app.services.catalogo_validaciones import (
     validar_paradas,
 )
 from app.services.parametros import obtener_parametro
+from app.utils.fechas import ahora_utc
 from app.utils.paginacion import Paginacion
 
 
@@ -394,7 +404,13 @@ def editar_ruta(db: Session, ruta_id: int, datos: RutaUpdate) -> RutaOut:
     return _construir_ruta_out(ruta, origen, destino, total_paradas)
 
 
-def cambiar_estado_ruta(db: Session, ruta_id: int, nuevo_estado: str) -> RutaOut:
+def cambiar_estado_ruta(
+    db: Session,
+    ruta_id: int,
+    nuevo_estado: str,
+    *,
+    actor_id: int | None = None,
+) -> RutaOut:
     """Activa o desactiva una ruta respetando el orden global de bloqueos."""
     if nuevo_estado == "activa":
         ruta_ref = db.get(Ruta, ruta_id)
@@ -458,46 +474,76 @@ def cambiar_estado_ruta(db: Session, ruta_id: int, nuevo_estado: str) -> RutaOut
         )
 
     if ruta.estado != "inactiva":
-        viajes_futuros_sub = select(Viaje.id).where(
-            Viaje.ruta_id == ruta_id,
-            Viaje.estado == "programado",
-            Viaje.salida_programada > func.now(),
+        ahora = ahora_utc()
+        viajes_futuros = list(
+            db.scalars(
+                select(Viaje)
+                .where(
+                    Viaje.ruta_id == ruta_id,
+                    Viaje.estado == "programado",
+                    Viaje.salida_programada > ahora,
+                )
+                .order_by(Viaje.id.asc())
+                .with_for_update()
+            ).all()
         )
-        viajes_futuros = (
-            db.scalar(select(func.count()).select_from(viajes_futuros_sub.subquery()))
-            or 0
-        )
-        if viajes_futuros > 0:
-            con_ventas = (
+        if viajes_futuros:
+            viajes_futuros_ids = [v.id for v in viajes_futuros]
+            con_ventas = int(
                 db.scalar(
-                    select(func.count(func.distinct(Compra.viaje_id))).where(
-                        Compra.viaje_id.in_(viajes_futuros_sub),
-                        Compra.estado.in_(["pagada", "parcialmente_cancelada"]),
+                    select(func.count(func.distinct(Tiquete.viaje_id))).where(
+                        Tiquete.viaje_id.in_(viajes_futuros_ids),
+                        Tiquete.estado.in_(("emitido", "abordado")),
                     )
                 )
                 or 0
             )
-            con_reservas_activas = (
+            if con_ventas == 0:
+                con_ventas = int(
+                    db.scalar(
+                        select(func.count(func.distinct(Compra.viaje_id))).where(
+                            Compra.viaje_id.in_(viajes_futuros_ids),
+                            Compra.estado.in_(["pagada", "parcialmente_cancelada"]),
+                        )
+                    )
+                    or 0
+                )
+            con_reservas_activas = int(
                 db.scalar(
                     select(func.count(func.distinct(Compra.viaje_id)))
                     .join(Reserva, Reserva.compra_id == Compra.id)
                     .where(
-                        Compra.viaje_id.in_(viajes_futuros_sub),
+                        Compra.viaje_id.in_(viajes_futuros_ids),
                         Reserva.estado == "activa",
                     )
                 )
                 or 0
             )
-            raise ErrorNegocio(
-                codigo="RUTA_CON_VIAJES_FUTUROS",
-                detail="La ruta tiene viajes futuros programados.",
-                status=409,
-                detalles={
-                    "viajes_futuros": int(viajes_futuros),
-                    "con_ventas": int(con_ventas),
-                    "con_reservas_activas": int(con_reservas_activas),
-                },
-            )
+            if con_ventas > 0 or con_reservas_activas > 0:
+                raise ErrorNegocio(
+                    codigo="RUTA_CON_VIAJES_FUTUROS",
+                    detail="La ruta tiene viajes futuros con ventas o reservas activas.",
+                    status=409,
+                    detalles={
+                        "viajes_futuros": len(viajes_futuros),
+                        "con_ventas": con_ventas,
+                        "con_reservas_activas": con_reservas_activas,
+                    },
+                )
+
+            cancelador_id = actor_id
+            if cancelador_id is None:
+                cancelador_id = db.scalar(
+                    select(Usuario.id)
+                    .where(Usuario.rol == "administrador", Usuario.estado == "activo")
+                    .order_by(Usuario.id.asc())
+                    .limit(1)
+                )
+            for viaje_futuro in viajes_futuros:
+                viaje_futuro.estado = "cancelado"
+                viaje_futuro.motivo_cancelacion = "Ruta desactivada"
+                viaje_futuro.cancelado_por_id = cancelador_id
+                viaje_futuro.cancelado_en = ahora
 
         ruta.estado = "inactiva"
         db.commit()
