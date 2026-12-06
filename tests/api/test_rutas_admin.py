@@ -297,23 +297,21 @@ def test_RA14_desactivar_sin_viajes_futuros_200(client, db, crear_usuario):
     assert res.json()["estado"] == "inactiva"
 
 
-def test_RA15_desactivar_con_viaje_futuro_sin_ventas_409(client, db, crear_usuario):
+def test_RA15_desactivar_con_viaje_futuro_sin_ventas_cancela_200(client, db, crear_usuario):
     headers = _headers_rol(crear_usuario, "administrador")
     ruta = crear_ruta(db, estado="activa")
-    crear_viaje(db, ruta=ruta, salida_programada=datetime.now(UTC) + timedelta(days=1))
+    viaje, _ = crear_viaje(db, ruta=ruta, salida_programada=datetime.now(UTC) + timedelta(days=1))
 
     res = client.patch(
         f"/api/v1/admin/rutas/{ruta.id}/estado",
         headers=headers,
         json={"estado": "inactiva"},
     )
-    assert res.status_code == 409
-    assert res.json()["codigo"] == "RUTA_CON_VIAJES_FUTUROS"
-    assert res.json()["detalles"] == {
-        "viajes_futuros": 1,
-        "con_ventas": 0,
-        "con_reservas_activas": 0,
-    }
+    assert res.status_code == 200
+    assert res.json()["estado"] == "inactiva"
+    db.refresh(viaje)
+    assert viaje.estado == "cancelado"
+    assert viaje.motivo_cancelacion == "Ruta desactivada"
 
 
 def test_RA16_reactivar_errores_409(client, db, crear_usuario):

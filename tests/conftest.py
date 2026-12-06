@@ -142,6 +142,19 @@ def flota_parameters(db):
 
 
 @pytest.fixture
+def viajes_parameters(db):
+    """Garantiza PAR-03, PAR-04, PAR-07, PAR-09, PAR-16 y PAR-18 dentro de la transacción."""
+    return _asegurar_parametros(
+        db,
+        {
+            "venta_cierre_antes_min": ("30", "entero"),
+            "venta_anticipacion_max_dias": ("7", "entero"),
+            "viaje_margen_min": ("30", "entero"),
+            "viaje_inicio_anticipado_max_min": ("15", "entero"),
+            "conduccion_max_horas_24h": (None, "decimal"),
+            "reprogramacion_umbral_min": ("30", "entero"),
+        },
+    )
 def admin_parametros_semilla(db):
     """Garantiza las 23 claves sembradas (PAR-01 a PAR-21) dentro de la transacción."""
     semillas: dict[str, tuple[str | None, str]] = {
@@ -247,6 +260,7 @@ def client(
     security_parameters,
     catalogo_parameters,
     flota_parameters,
+    viajes_parameters,
     correos_enviados,
 ):
     def override_get_db():
