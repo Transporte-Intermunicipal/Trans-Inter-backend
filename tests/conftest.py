@@ -149,6 +149,8 @@ def viajes_parameters(db):
         {
             "venta_cierre_antes_min": ("30", "entero"),
             "venta_anticipacion_max_dias": ("7", "entero"),
+        },
+    )
             "viaje_margen_min": ("30", "entero"),
             "viaje_inicio_anticipado_max_min": ("15", "entero"),
             "conduccion_max_horas_24h": (None, "decimal"),
@@ -260,6 +262,7 @@ def client(
     security_parameters,
     catalogo_parameters,
     flota_parameters,
+    consulta_parameters,
     viajes_parameters,
     correos_enviados,
 ):

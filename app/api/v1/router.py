@@ -7,6 +7,7 @@ from app.api.v1.endpoints import (
     auth,
     buses,
     conductores,
+    consulta_viajes,
     rutas,
     terminales,
     viajes_admin,
@@ -26,6 +27,7 @@ api_router.include_router(rutas.router_admin)
 api_router.include_router(buses.router)
 api_router.include_router(conductores.router)
 api_router.include_router(alertas.router)
+api_router.include_router(consulta_viajes.router)
 api_router.include_router(viajes_admin.router)
 api_router.include_router(viajes_operacion.router)
 api_router.include_router(admin_usuarios.router)

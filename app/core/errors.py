@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 from collections.abc import Callable
 from typing import Any, TypeVar
 
@@ -50,6 +51,26 @@ _MAPA_UNICIDAD: dict[str, tuple[str, str]] = {
     "uq_ruta_origen_destino_activa": (
         "RUTA_DUPLICADA",
         "Ya existe una ruta activa entre esas terminales.",
+    ),
+    "uq_terminal_nombre_ciudad": (
+        "TERMINAL_DUPLICADA",
+        "Ya existe una terminal con ese nombre y ciudad.",
+    ),
+    "uq_usuario_correo_lower": (
+        "USUARIO_DUPLICADO",
+        "Ya existe un usuario registrado con ese correo.",
+    ),
+    "uq_usuario_documento": (
+        "USUARIO_DUPLICADO",
+        "Ya existe un usuario registrado con ese documento.",
+    ),
+    "uq_bus_placa": (
+        "BUS_DUPLICADO",
+        "Ya existe un bus registrado con esa placa.",
+    ),
+    "uq_conductor_documento": (
+        "CONDUCTOR_DUPLICADO",
+        "Ya existe un conductor registrado con ese documento.",
     ),
     "uq_viaje_bus_en_curso": (
         "BUS_EN_OTRO_VIAJE",
@@ -137,10 +158,18 @@ def traducir_error_db(error: DBAPIError) -> ErrorNegocio:
             status=409,
         )
 
+    if sqlstate == "23514":
     if sqlstate in ("23514", "23503"):
         return ErrorNegocio(
             codigo="VALIDACION",
             detail="Los datos incumplen las restricciones de integridad del sistema.",
+            status=422,
+        )
+
+    if sqlstate == "23503":
+        return ErrorNegocio(
+            codigo="REFERENCIA_INVALIDA",
+            detail="La referencia indicada no existe en el sistema.",
             status=422,
         )
 
