@@ -79,8 +79,17 @@ def db(app_engine):
         connection.close()
 
 
-def _asegurar_parametros(db: Session, parameters: dict[str, str]) -> dict[str, str]:
-    for clave, valor in parameters.items():
+def _asegurar_parametros(
+    db: Session,
+    parameters: dict[str, tuple[str | None, str] | str],
+) -> dict[str, str | None]:
+    resultado: dict[str, str | None] = {}
+    for clave, raw in parameters.items():
+        if isinstance(raw, tuple):
+            valor, tipo_dato = raw
+        else:
+            valor, tipo_dato = raw, "entero"
+
         parametro = db.get(ParametroSistema, clave)
 
         if parametro is None:
@@ -104,11 +113,11 @@ def _asegurar_parametros(db: Session, parameters: dict[str, str]) -> dict[str, s
 @pytest.fixture
 def security_parameters(db):
     parameters = {
-        "password_longitud_min": "8",
-        "login_intentos_max": "5",
-        "login_bloqueo_min": "15",
-        "token_acceso_min": "30",
-        "token_recuperacion_min": "30",
+        "password_longitud_min": ("8", "entero"),
+        "login_intentos_max": ("5", "entero"),
+        "login_bloqueo_min": ("15", "entero"),
+        "token_acceso_min": ("30", "entero"),
+        "token_recuperacion_min": ("30", "entero"),
     }
     return _asegurar_parametros(db, parameters)
 
@@ -132,6 +141,22 @@ def flota_parameters(db):
 
 
 @pytest.fixture
+def viajes_parameters(db):
+    """Garantiza PAR-03, PAR-04, PAR-07, PAR-09, PAR-16 y PAR-18 dentro de la transacción."""
+    return _asegurar_parametros(
+        db,
+        {
+            "venta_cierre_antes_min": ("30", "entero"),
+            "venta_anticipacion_max_dias": ("7", "entero"),
+            "viaje_margen_min": ("30", "entero"),
+            "viaje_inicio_anticipado_max_min": ("15", "entero"),
+            "conduccion_max_horas_24h": (None, "decimal"),
+            "reprogramacion_umbral_min": ("30", "entero"),
+        },
+    )
+
+
+@pytest.fixture
 def reloj_fijo():
     """Fija 'hoy' en Colombia al 2026-12-03 (mediodía en Bogotá) y restaura al salir."""
     fijo = datetime(2026, 12, 3, 17, 0, tzinfo=UTC)
@@ -140,24 +165,6 @@ def reloj_fijo():
         yield fijo.date()
     finally:
         fijar_reloj(None)
-
-
-@pytest.fixture
-def security_parameters(db):
-    parameters = {
-        "password_longitud_min": "8",
-        "login_intentos_max": "5",
-        "login_bloqueo_min": "15",
-        "token_acceso_min": "30",
-        "token_recuperacion_min": "30",
-    }
-    return _asegurar_parametros(db, parameters)
-
-
-@pytest.fixture
-def catalogo_parameters(db):
-    """Garantiza parada_duracion_min = 20 (PAR-20) dentro de la transacción."""
-    return _asegurar_parametros(db, {"parada_duracion_min": "20"})
 
 
 @pytest.fixture
@@ -178,7 +185,14 @@ def correos_enviados(monkeypatch):
 
 
 @pytest.fixture
-def client(db, security_parameters, catalogo_parameters, correos_enviados):
+def client(
+    db,
+    security_parameters,
+    catalogo_parameters,
+    flota_parameters,
+    viajes_parameters,
+    correos_enviados,
+):
     def override_get_db():
         yield db
 

@@ -1,6 +1,5 @@
 import uuid
 from datetime import UTC, datetime, timedelta
-from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -150,7 +149,6 @@ def crear_conductor(db: Session, **datos) -> Conductor:
         "numero_licencia": f"LIC{ident}",
         "categoria_licencia": "C2",
         "vencimiento_licencia": hoy_bogota() + timedelta(days=365),
-        "vencimiento_licencia": date.today() + timedelta(days=365),
         "estado": "activo",
     }
     valores.update(datos)
@@ -179,6 +177,26 @@ def crear_documento_bus(
     db.add(doc)
     db.flush()
     return doc
+
+
+def crear_bus_apto(
+    db: Session,
+    terminal_actual: Terminal | None = None,
+    capacidad: int = 4,
+    dias_vigencia: int = 365,
+    **datos_bus,
+) -> tuple[Bus, list[Silla]]:
+    """Crea un bus activo con sillas y sus 3 documentos vigentes."""
+    bus, sillas = crear_bus_con_sillas(
+        db,
+        terminal_actual=terminal_actual,
+        cantidad_sillas=capacidad,
+        **datos_bus,
+    )
+    venc = hoy_bogota() + timedelta(days=dias_vigencia)
+    for tipo in ("soat", "revision_tecnomecanica", "tarjeta_operacion"):
+        crear_documento_bus(db, bus=bus, tipo=tipo, fecha_vencimiento=venc)
+    return bus, sillas
 
 
 def crear_viaje(
