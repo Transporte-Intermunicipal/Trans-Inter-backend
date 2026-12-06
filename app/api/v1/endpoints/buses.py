@@ -1,7 +1,8 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
+from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
@@ -21,7 +22,8 @@ from app.schemas.flota import (
     TipoDocumentoBusLiteral,
     UbicacionIn,
 )
-from app.services import bus_service, documento_bus_service
+from app.schemas.viajes import BusDisponibleOut
+from app.services import bus_service, documento_bus_service, viaje_service
 from app.utils.fechas import hoy_bogota
 from app.utils.paginacion import Paginacion, obtener_paginacion
 
@@ -61,6 +63,27 @@ def listar_buses_admin(
         total=total,
         pagina=paginacion.pagina,
         tamano=paginacion.tamano,
+    )
+
+
+@router.get(
+    "/disponibles",
+    response_model=list[BusDisponibleOut],
+    responses={422: {"model": ErrorOut}},
+)
+def listar_buses_disponibles_admin(
+    ruta_id: Annotated[int, Query(gt=0)],
+    salida_programada: AwareDatetime,
+    db: DbSession,
+    llegada_estimada: AwareDatetime | None = None,
+    excluir_viaje_id: Annotated[int | None, Query(gt=0)] = None,
+):
+    return viaje_service.listar_buses_disponibles(
+        db,
+        ruta_id=ruta_id,
+        salida_programada=salida_programada,
+        llegada_estimada=llegada_estimada,
+        excluir_viaje_id=excluir_viaje_id,
     )
 
 

@@ -1,7 +1,8 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
+from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_roles
@@ -15,7 +16,8 @@ from app.schemas.flota import (
     EstadoConductorIn,
     EstadoConductorLiteral,
 )
-from app.services import conductor_service
+from app.schemas.viajes import ConductorDisponibleOut
+from app.services import conductor_service, viaje_service
 from app.utils.fechas import hoy_bogota
 from app.utils.paginacion import Paginacion, obtener_paginacion
 
@@ -57,6 +59,25 @@ def listar_conductores_admin(
         total=total,
         pagina=paginacion.pagina,
         tamano=paginacion.tamano,
+    )
+
+
+@router.get(
+    "/disponibles",
+    response_model=list[ConductorDisponibleOut],
+    responses={422: {"model": ErrorOut}},
+)
+def listar_conductores_disponibles_admin(
+    salida_programada: AwareDatetime,
+    llegada_estimada: AwareDatetime,
+    db: DbSession,
+    excluir_viaje_id: Annotated[int | None, Query(gt=0)] = None,
+):
+    return viaje_service.listar_conductores_disponibles(
+        db,
+        salida_programada=salida_programada,
+        llegada_estimada=llegada_estimada,
+        excluir_viaje_id=excluir_viaje_id,
     )
 
 
