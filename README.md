@@ -482,6 +482,45 @@ Incluye gestión administrativa (`rol = "administrador"` con `Cache-Control: no-
 
 - `calcular_porcentaje_reembolso(db, minutos_restantes) -> Decimal`: devuelve el porcentaje vigente aplicable (`minutos_minimos <= max(0, minutos_restantes)` ordenado descendentemente).
 
+## Reservas y compras (`/api/v1`)
+
+Módulo transaccional para reserva temporal de sillas (`E1`), consulta y liberación voluntaria (`RN-RES-08`), e historial de compras (`Compras`), con cabecera `Cache-Control: no-store`.
+
+### Endpoints principales
+
+| Método y ruta | Acceso | Descripción |
+|---|---|---|
+| `POST /api/v1/reservas` | Autenticado | Crea compra `pendiente`, reserva `activa` y bloquea sillas (`E1`) |
+| `GET /api/v1/reservas/activa` | Autenticado | Consulta la reserva activa vigente del usuario |
+| `GET /api/v1/reservas/{reserva_id}` | Dueño / Admin | Detalle de reserva (`404` para terceros) |
+| `POST /api/v1/reservas/{reserva_id}/liberar` | Dueño / Admin | Libera reserva activa (`motivo_cierre = voluntaria`), abandona compra y deja `pago` intacto |
+| `GET /api/v1/mis-compras` | Autenticado | Lista paginada de compras del usuario (filtro `estado`) |
+| `GET /api/v1/mis-compras/{compra_id}` | Dueño / Admin | Detalle de compra con reservas y tiquetes emitidos (`404` para terceros) |
+| `GET /api/v1/admin/compras` | `administrador` | Lista global paginada con filtros `usuario_id`, `viaje_id`, `estado`, `fecha_desde`, `fecha_hasta` |
+
+### Parámetros dinámicos y concurrencia
+
+- Lee vía `obtener_parametro`: `reserva_duracion_min` (`PAR-01`), `pago_gracia_min` (`PAR-02`), `venta_cierre_antes_min` (`PAR-03`), `venta_anticipacion_max_dias` (`PAR-04`), `compra_max_pasajeros` (`PAR-05`), `reservas_activas_max_usuario` (`PAR-06`).
+- Todas las transiciones críticas ejecutan dentro de `ejecutar_transaccion` (`lock_timeout = 5000ms`, reintentos ante `40P01`/`40001`) siguiendo el orden global de bloqueos: `usuario FOR UPDATE` → `viaje FOR SHARE` → `silla_viaje ORDER BY id FOR UPDATE` → `compra` → `reserva` → `pago`.
+- **Job `expirar_reservas` (`E4`)**: `app/workers/jobs/expirar_reservas.py` (conectado en `app/workers/registry.py`) procesa lotes de hasta `100` reservas vencidas que ya superaron `reserva_duracion_min` (y `pago_gracia_min` adicional si tienen `pago` en estado `pendiente`), liberando sillas a `disponible`, pasando la reserva a `expirada` (`motivo_cierre = expirada_tiempo`) y la compra a `abandonada` sin alterar `pago.estado`.
+
+### Códigos de error del módulo
+
+| `codigo` | HTTP | Notas |
+|---|---|---|
+| `RESERVA_ACTIVA_EXISTENTE` | `409` | El usuario ya alcanzó `reservas_activas_max_usuario` (`PAR-06`) |
+| `MAXIMO_PASAJEROS_EXCEDIDO` | `422` | Cantidad de pasajeros fuera de `[1, compra_max_pasajeros]` (`PAR-05`) |
+| `VIAJE_NO_ENCONTRADO` | `404` | El `viaje_id` no existe |
+| `VIAJE_VENTA_CERRADA` | `422` | Viaje no `programado` o fuera de ventana (`PAR-03`, `PAR-04`) |
+| `SILLA_INVALIDA` | `422` | Silla inexistente, de otro viaje o repetida en la solicitud |
+| `SILLA_NO_DISPONIBLE` | `409` | Incluye `detalles.sillas_no_disponibles` y hasta 5 `sillas_sugeridas` |
+| `DOCUMENTO_DUPLICADO_EN_RESERVA` | `422` | Dos pasajeros con el mismo `(tipo, numero)` en la misma reserva |
+| `PASAJERO_YA_TIENE_TIQUETE` | `409` | Pasajero con tiquete vigente (`emitido`/`abordado`/`no_presentado`) en el viaje (`RN-RES-04`) |
+| `RESERVA_NO_ENCONTRADA` | `404` | Inexistente, expirada en consulta activa o perteneciente a otro usuario |
+| `RESERVA_NO_ACTIVA` | `409` | Intento de liberar una reserva que no está `activa` |
+| `COMPRA_NO_ENCONTRADA` | `404` | Compra inexistente o perteneciente a otro usuario |
+| `BLOQUEO_AGOTADO` | `409` | Conflicto de bloqueo o contención transaccional (`ejecutar_transaccion`) |
+
 ## Pruebas automáticas
 
 Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):
