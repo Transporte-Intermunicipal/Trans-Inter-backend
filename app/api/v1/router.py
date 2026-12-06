@@ -13,6 +13,7 @@ from app.api.v1.endpoints import (
     consulta_viajes,
     pagos,
     politica_reembolso,
+    reportes,
     reservas,
     rutas,
     terminales,
@@ -44,5 +45,6 @@ api_router.include_router(admin_usuarios.router)
 api_router.include_router(admin_parametros.router)
 api_router.include_router(politica_reembolso.router_publico)
 api_router.include_router(politica_reembolso.router_admin)
+api_router.include_router(reportes.router)
 api_router.include_router(admin_auditoria.router)
 api_router.include_router(admin_conciliacion.router)

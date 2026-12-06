@@ -521,6 +521,28 @@ Módulo transaccional para reserva temporal de sillas (`E1`), consulta y liberac
 | `COMPRA_NO_ENCONTRADA` | `404` | Compra inexistente o perteneciente a otro usuario |
 | `BLOQUEO_AGOTADO` | `409` | Conflicto de bloqueo o contención transaccional (`ejecutar_transaccion`) |
 
+## Reportes y alertas (`/api/v1`)
+
+Módulo de solo lectura exclusivo para `administrador` (`RN-REP-01`, `Cache-Control: no-store`). Todas las fechas y agrupaciones diarias se evalúan en zona horaria `America/Bogota` (`RN-VIA-14`) con validación de rango `fecha_desde <= fecha_hasta` y máximo `366` días (`422 RANGO_FECHAS_INVALIDO`).
+
+### Endpoints
+
+| Método y ruta | Descripción |
+|---|---|
+| `GET /api/v1/admin/reportes/ventas-por-ruta` | Ventas brutas por ruta y día calendario Colombia sobre `vw_ventas_ruta_dia` (`fecha_desde`, `fecha_hasta`, `ruta_id?`, paginado + `totales`) |
+| `GET /api/v1/admin/reportes/ocupacion` | Ocupación por viaje sobre `vw_ocupacion_viaje` (`capacidad`, `ocupadas` vigentes, `porcentaje_ocupacion`, resumen agregado) |
+| `GET /api/v1/admin/reportes/ingresos` | Ingresos netos en COP (`RN-REP-03`) sobre `vw_ingresos_pago`: `ingresos_brutos`, `reembolsos_aprobados` de pagos aprobados, `ingresos_netos` y `desglose_diario` (`ruta_id?`, `metodo?`) |
+| `GET /api/v1/admin/reportes/cancelaciones-reembolsos` | Cancelaciones agrupadas por `(origen, regla_aplicada)` y reembolsos por `(estado, motivo)` |
+| `GET /api/v1/admin/reportes/puntualidad` | Puntualidad de viajes `finalizado` (`salida_real <= salida_programada + 5 min` a tiempo) y conteo independiente de `cancelado` |
+| `GET /api/v1/admin/alertas/viajes-en-riesgo` | Viajes `programado` o `en_curso` con retraso proyectado que invade el siguiente viaje no cancelado del mismo bus o conductor (`RN-VIA-10`, borde semiabierto `H10`) |
+| `GET /api/v1/admin/reportes/resumen` | Tablero consolidado: KPIs del rango (por defecto últimos 30 días en Colombia) y conteo de alertas pendientes (`documentos_por_vencer` `RN-FLO-09`, `viajes_en_riesgo`, `pagos_en_revision`, `reembolsos_en_revision`) |
+
+### Códigos de error
+
+| `codigo` | HTTP | Cuándo |
+|---|---|---|
+| `RANGO_FECHAS_INVALIDO` | `422` | `fecha_desde > fecha_hasta` o amplitud mayor a 366 días |
+| `VALIDACION` | `422` | Parámetros de fecha o filtros inválidos |
 ## Pagos y pasarela (`/api/v1`)
 
 Módulo de cobros, emisión atómica de tiquetes (`E2`), webhook autenticado por HMAC (`RN-PAG-05`), manejo de casos anómalos (`E3`, `E8`, `E10`, `RN-PAG-10`), bandeja administrativa y worker `expirar_pagos` (`RN-PAG-13`).

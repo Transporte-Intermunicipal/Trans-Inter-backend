@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
@@ -8,14 +8,16 @@ from app.api.deps import require_roles
 from app.core.database import get_db
 from app.schemas.comun import Pagina
 from app.schemas.flota import AlertaDocumentoOut, OrigenAlertaLiteral
-from app.services import alerta_documentos_service
+from app.schemas.reportes import ViajeEnRiesgoOut
+from app.services import alerta_documentos_service, alerta_viajes_service
 from app.services.parametros import obtener_parametro
-from app.utils.fechas import hoy_bogota
+from app.utils.fechas import ahora_utc, hoy_bogota
 from app.utils.paginacion import Paginacion, obtener_paginacion
 
 DbSession = Annotated[Session, Depends(get_db)]
 PaginacionDep = Annotated[Paginacion, Depends(obtener_paginacion)]
 HoyDep = Annotated[date, Depends(hoy_bogota)]
+AhoraDep = Annotated[datetime, Depends(ahora_utc)]
 
 
 def _cache_admin(response: Response) -> None:
@@ -24,12 +26,15 @@ def _cache_admin(response: Response) -> None:
 
 router = APIRouter(
     prefix="/admin/alertas",
-    tags=["Flota - alertas"],
     dependencies=[Depends(require_roles("administrador")), Depends(_cache_admin)],
 )
 
 
-@router.get("/documentos", response_model=Pagina[AlertaDocumentoOut])
+@router.get(
+    "/documentos",
+    response_model=Pagina[AlertaDocumentoOut],
+    tags=["Flota - alertas"],
+)
 def listar_alertas_documentos_admin(
     paginacion: PaginacionDep,
     db: DbSession,
@@ -43,6 +48,29 @@ def listar_alertas_documentos_admin(
         hoy=hoy,
         alerta_dias=alerta_dias,
         origen=origen,
+    )
+    return Pagina(
+        items=items,
+        total=total,
+        pagina=paginacion.pagina,
+        tamano=paginacion.tamano,
+    )
+
+
+@router.get(
+    "/viajes-en-riesgo",
+    response_model=Pagina[ViajeEnRiesgoOut],
+    tags=["Viajes - alertas"],
+)
+def listar_viajes_en_riesgo_admin(
+    paginacion: PaginacionDep,
+    db: DbSession,
+    ahora: AhoraDep,
+):
+    items, total = alerta_viajes_service.listar_viajes_en_riesgo(
+        db,
+        paginacion,
+        ahora=ahora,
     )
     return Pagina(
         items=items,
