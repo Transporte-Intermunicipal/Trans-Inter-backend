@@ -1,9 +1,8 @@
 
 import logging
-import smtplib
-from email.message import EmailMessage
 
 from app.core.config import get_settings
+from app.services.email_sender import obtener_enviador_correo
 
 logger = logging.getLogger(__name__)
 
@@ -14,15 +13,9 @@ def enviar_correo_recuperacion(destinatario: str, token: str) -> None:
     settings = get_settings()
 
     try:
-        mensaje = EmailMessage()
-        mensaje["Subject"] = "Recuperación de contraseña - Trans Inter"
-        mensaje["From"] = settings.smtp_from
-        mensaje["To"] = destinatario
-
         frontend_url = settings.frontend_url.rstrip("/")
         enlace = f"{frontend_url}/restablecer-password#token={token}"
-
-        mensaje.set_content(
+        cuerpo_texto = (
             "Hola,\n\n"
             "Recibimos una solicitud para restablecer tu contraseña.\n"
             "Abre el siguiente enlace para continuar:\n\n"
@@ -30,9 +23,11 @@ def enviar_correo_recuperacion(destinatario: str, token: str) -> None:
             "Si no solicitaste este cambio, ignora este mensaje.\n"
             "Este enlace tiene una vigencia limitada.\n"
         )
-
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as servidor:
-            servidor.send_message(mensaje)
+        obtener_enviador_correo().enviar(
+            destinatario=destinatario,
+            asunto="Recuperación de contraseña - Trans Inter",
+            cuerpo_texto=cuerpo_texto,
+        )
 
     except Exception:
         logger.exception(

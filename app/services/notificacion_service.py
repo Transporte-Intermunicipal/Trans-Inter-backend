@@ -2,14 +2,13 @@ import html
 import logging
 import smtplib
 from datetime import datetime
-from email.message import EmailMessage
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.models import Compra, Notificacion, Ruta, Terminal, Tiquete, Usuario, Viaje
+from app.services.email_sender import obtener_enviador_correo
 
 logger = logging.getLogger(__name__)
 
@@ -208,17 +207,14 @@ def enviar_correo_smtp(
     cuerpo_texto: str,
     cuerpo_html: str,
 ) -> None:
-    """Despacha un correo por SMTP; propaga la excepción si falla para reintentos."""
-    settings = get_settings()
-    mensaje = EmailMessage()
-    mensaje["Subject"] = asunto
-    mensaje["From"] = settings.smtp_from
-    mensaje["To"] = destinatario
-    mensaje.set_content(cuerpo_texto)
-    mensaje.add_alternative(cuerpo_html, subtype="html")
-
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as servidor:
-        servidor.send_message(mensaje)
+    """Despacha un correo usando EmailSender (SMTP local o Brevo API REST)."""
+    enviador = obtener_enviador_correo(smtp_factory=smtplib.SMTP)
+    enviador.enviar(
+        destinatario=destinatario,
+        asunto=asunto,
+        cuerpo_texto=cuerpo_texto,
+        cuerpo_html=cuerpo_html,
+    )
 
 
 def notificar_compradores_viaje(
