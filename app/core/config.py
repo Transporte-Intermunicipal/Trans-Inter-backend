@@ -24,6 +24,26 @@ class Settings(BaseSettings):
         default="noreply@transinter.com",
         validation_alias="SMTP_FROM",
     )
+    email_provider: str = Field(
+        default="smtp",
+        validation_alias="EMAIL_PROVIDER",
+    )
+    email_from: str = Field(
+        default="noreply@transinter.com",
+        validation_alias="EMAIL_FROM",
+    )
+    email_from_name: str = Field(
+        default="VÍA · Trans-Inter",
+        validation_alias="EMAIL_FROM_NAME",
+    )
+    brevo_api_key: str | None = Field(
+        default=None,
+        validation_alias="BREVO_API_KEY",
+    )
+    brevo_api_url: str = Field(
+        default="https://api.brevo.com/v3/smtp/email",
+        validation_alias="BREVO_API_URL",
+    )
 
 
     model_config = SettingsConfigDict(
@@ -86,9 +106,27 @@ class Settings(BaseSettings):
         validation_alias="TRUSTED_PROXY_IPS",
     )
 
+    @property
+    def remitente_correo(self) -> str:
+        """Devuelve el remitente configurado priorizando EMAIL_FROM sobre SMTP_FROM."""
+        if "email_from" in self.model_fields_set and self.email_from.strip():
+            return self.email_from.strip()
+        if "smtp_from" in self.model_fields_set and self.smtp_from.strip():
+            return self.smtp_from.strip()
+        return (self.email_from or self.smtp_from).strip()
+
     @model_validator(mode="after")
     def validate_security_settings(self):
         """Evita utilizar claves de ejemplo fuera de desarrollo."""
+        proveedor_email = self.email_provider.strip().lower()
+        if proveedor_email not in {"smtp", "brevo"}:
+            raise ValueError(
+                "EMAIL_PROVIDER debe ser 'smtp' o 'brevo'."
+            )
+        if proveedor_email == "brevo" and not (self.brevo_api_key or "").strip():
+            raise ValueError(
+                "BREVO_API_KEY es obligatorio cuando EMAIL_PROVIDER=brevo."
+            )
 
         if self.environment.lower() != "development":
             placeholders = (

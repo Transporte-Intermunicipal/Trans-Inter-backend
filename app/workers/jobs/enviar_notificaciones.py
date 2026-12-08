@@ -60,6 +60,8 @@ def ejecutar_enviar_notificaciones(
                 notif.actualizado_en = instante
                 if notif.intentos >= MAX_INTENTOS_NOTIFICACION:
                     notif.estado = "fallida"
+                    if notif.tipo in TIPOS_CON_ENLACE_SENSIBLE:
+                        notif.carga = {"enviado": False}
                     fallidas += 1
                 else:
                     reintentos += 1
