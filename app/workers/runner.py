@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -60,6 +61,81 @@ def ejecutar_una_vez(
         session_factory=factory,
     )
     return 0 if ok else 1
+
+
+def ejecutar_ciclo_jobs(
+    *,
+    nombres: Sequence[str] | None = None,
+    db_engine: Engine | None = None,
+    session_factory: Callable[[], Session] | None = None,
+    jobs: dict[str, WorkerJob] | None = None,
+) -> dict[str, str]:
+    """Ejecuta una pasada secuencial de los jobs indicados (o todos) con advisory lock."""
+    catalogo = JOBS_REGISTRADOS if jobs is None else jobs
+    if nombres is None:
+        objetivos = list(catalogo.values())
+    else:
+        objetivos = []
+        for nombre in nombres:
+            job = catalogo.get(nombre)
+            if job is None:
+                disponibles = ", ".join(sorted(catalogo.keys()))
+                raise ValueError(
+                    f"Job desconocido '{nombre}'. Disponibles: {disponibles}"
+                )
+            objetivos.append(job)
+
+    target_engine = engine if db_engine is None else db_engine
+    factory = SessionLocal if session_factory is None else session_factory
+    resultados: dict[str, str] = {}
+    for job in objetivos:
+        ok = _ejecutar_job_seguro(
+            job,
+            db_engine=target_engine,
+            session_factory=factory,
+        )
+        resultados[job.nombre] = "ok" if ok else "error"
+    return resultados
+
+
+@dataclass(slots=True)
+class EmbeddedWorkerHandle:
+    """Controlador del hilo embebido del worker dentro de la API."""
+
+    stop_event: threading.Event
+    thread: threading.Thread
+
+    def detener(self, timeout: float = 5.0) -> None:
+        self.stop_event.set()
+        self.thread.join(timeout=timeout)
+
+
+def iniciar_worker_embebido(
+    *,
+    db_engine: Engine | None = None,
+    session_factory: Callable[[], Session] | None = None,
+    jobs: dict[str, WorkerJob] | None = None,
+    tick_segundos: float = 5.0,
+    ejecutar_al_inicio: bool = True,
+) -> EmbeddedWorkerHandle:
+    """Inicia ejecutar_loop en un hilo daemon protegido por advisory locks."""
+    stop_event = threading.Event()
+    hilo = threading.Thread(
+        target=ejecutar_loop,
+        name="trans-inter-embedded-worker",
+        daemon=True,
+        kwargs={
+            "db_engine": db_engine,
+            "session_factory": session_factory,
+            "jobs": jobs,
+            "stop_event": stop_event,
+            "tick_segundos": tick_segundos,
+            "ejecutar_al_inicio": ejecutar_al_inicio,
+        },
+    )
+    hilo.start()
+    logger.info("Worker embebido iniciado (tick=%.1fs).", tick_segundos)
+    return EmbeddedWorkerHandle(stop_event=stop_event, thread=hilo)
 
 
 def ejecutar_loop(
