@@ -9,12 +9,19 @@ from app.services.catalogo_validaciones import normalizar_texto
 MetodoPagoLiteral = Literal["tarjeta", "pse"]
 EstadoWebhookPasarelaLiteral = Literal["aprobado", "rechazado"]
 MotivoRevisionLiteral = Literal["monto_inconsistente", "pago_duplicado"]
+AccionSimulacionLiteral = Literal["aprobar", "rechazar", "monto_inconsistente"]
 
 
 class IniciarPagoIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     metodo: MetodoPagoLiteral
+
+
+class SimularPagoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    accion: AccionSimulacionLiteral
 
 
 class PagoOut(BaseModel):

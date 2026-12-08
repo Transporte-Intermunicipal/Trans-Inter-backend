@@ -91,6 +91,14 @@ class Settings(BaseSettings):
         default="dev-pasarela-webhook-secret",
         validation_alias="PASARELA_WEBHOOK_SECRET",
     )
+    simulador_checkout_base_url: str | None = Field(
+        default=None,
+        validation_alias="SIMULADOR_CHECKOUT_BASE_URL",
+    )
+    simulador_reembolso_fallar: bool = Field(
+        default=False,
+        validation_alias="SIMULADOR_REEMBOLSO_FALLAR",
+    )
 
     # Rate limiting (RN-CUE-15)
     rate_limit_enabled: bool = Field(
@@ -156,6 +164,13 @@ class Settings(BaseSettings):
             )
 
         return self
+
+    @property
+    def simulador_url_pago_base(self) -> str:
+        """URL base para abrir el checkout simulado en el navegador."""
+        if self.simulador_checkout_base_url and self.simulador_checkout_base_url.strip():
+            return self.simulador_checkout_base_url.strip().rstrip("/")
+        return f"{self.frontend_url.rstrip('/')}/simulador-pago"
 
     @property
     def cors_origins_list(self) -> list[str]:

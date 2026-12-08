@@ -22,7 +22,7 @@ def _settings_base(**overrides) -> Settings:
         "SECRET_KEY": "clave_de_prueba_segura_con_suficiente_longitud_1234",
     }
     data.update(overrides)
-    return Settings(**data)
+    return Settings(_env_file=None, **data)
 
 
 def test_EM01_configuracion_email_provider_smtp_y_brevo():

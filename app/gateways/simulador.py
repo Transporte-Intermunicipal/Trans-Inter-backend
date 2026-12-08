@@ -20,11 +20,13 @@ class PasarelaSimulador:
         webhook_secret: str,
         *,
         base_url: str = "https://sandbox.transinter.local/pagar",
+        reembolso_fallar: bool = False,
     ) -> None:
         if not webhook_secret or not webhook_secret.strip():
             raise ValueError("El secreto de webhook de la pasarela es obligatorio.")
         self._webhook_secret = webhook_secret.encode("utf-8")
         self._base_url = base_url.rstrip("/")
+        self._reembolso_fallar = bool(reembolso_fallar)
         self._transacciones: dict[str, ResultadoConsultaPago] = {}
 
     def registrar_estado(
@@ -121,6 +123,7 @@ class PasarelaSimulador:
         motivo: str,
     ) -> ResultadoSolicitudReembolso:
         referencia_rem = f"SIM-REM-{secrets.token_hex(4).upper()}"
+        estado = "fallido" if self._reembolso_fallar else "aprobado"
         payload = sanitizar_respuesta_pasarela(
             {
                 "provider": "simulador",
@@ -128,11 +131,11 @@ class PasarelaSimulador:
                 "referencia_reembolso": referencia_rem,
                 "valor": str(valor),
                 "motivo": motivo,
-                "estado": "aprobado",
+                "estado": estado,
             }
         )
         return ResultadoSolicitudReembolso(
             referencia_externa=referencia_rem,
-            estado="aprobado",
+            estado=estado,
             respuesta_pasarela=payload,
         )
