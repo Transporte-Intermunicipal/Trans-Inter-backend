@@ -92,6 +92,20 @@ class Settings(BaseSettings):
         validation_alias="PASARELA_WEBHOOK_SECRET",
     )
 
+    # Worker embebido y cron externo (Render gratis / despliegue en un solo servicio)
+    embedded_worker_enabled: bool = Field(
+        default=False,
+        validation_alias="EMBEDDED_WORKER_ENABLED",
+    )
+    embedded_worker_tick_seconds: float = Field(
+        default=5.0,
+        validation_alias="EMBEDDED_WORKER_TICK_SECONDS",
+    )
+    cron_secret: str | None = Field(
+        default=None,
+        validation_alias="CRON_SECRET",
+    )
+
     # Rate limiting (RN-CUE-15)
     rate_limit_enabled: bool = Field(
         default=True,
@@ -153,6 +167,11 @@ class Settings(BaseSettings):
         if self.access_token_expire_minutes <= 0:
             raise ValueError(
                 "ACCESS_TOKEN_EXPIRE_MINUTES debe ser mayor que cero."
+            )
+
+        if self.embedded_worker_tick_seconds <= 0:
+            raise ValueError(
+                "EMBEDDED_WORKER_TICK_SECONDS debe ser mayor que cero."
             )
 
         return self
