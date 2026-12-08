@@ -13,6 +13,7 @@ from app.schemas.pagos import (
     PagoRevisionOut,
     ResolucionRevisionIn,
     ResumenPagosCompraOut,
+    SimularPagoIn,
     WebhookResultadoOut,
 )
 from app.services import pago_revision_service, pago_service
@@ -69,6 +70,40 @@ def listar_pagos_de_compra(
     db: DbSession,
 ):
     return pago_service.listar_pagos_compra(db, compra_id, usuario_actual)
+
+
+@router_usuario.get(
+    "/pagos/por-referencia/{referencia_externa}",
+    response_model=PagoOut,
+    responses={404: {"model": ErrorOut}},
+)
+def obtener_detalle_pago_por_referencia(
+    referencia_externa: Annotated[str, Path(min_length=1, max_length=100)],
+    usuario_actual: UsuarioActual,
+    db: DbSession,
+):
+    return pago_service.obtener_pago_por_referencia(
+        db, referencia_externa, usuario_actual
+    )
+
+
+@router_usuario.post(
+    "/pagos/por-referencia/{referencia_externa}/simular",
+    response_model=WebhookResultadoOut,
+    responses={404: {"model": ErrorOut}, 409: {"model": ErrorOut}},
+)
+def simular_pago_en_pasarela(
+    referencia_externa: Annotated[str, Path(min_length=1, max_length=100)],
+    datos: SimularPagoIn,
+    usuario_actual: UsuarioActual,
+    db: DbSession,
+):
+    return pago_service.simular_resultado_pasarela(
+        db,
+        referencia_externa=referencia_externa,
+        accion=datos.accion,
+        usuario_actual=usuario_actual,
+    )
 
 
 @router_usuario.get(
