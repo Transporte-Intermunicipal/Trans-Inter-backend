@@ -27,6 +27,8 @@ El backend constituye la capa de servicios de Trans-Inter y se encarga de:
 | PostgreSQL | Sistema gestor de base de datos |
 | Psycopg | Controlador de conexión con PostgreSQL |
 | Pydantic | Validación y estructuración de datos |
+| HTTPX | Cliente HTTP para Brevo API REST y Mercado Pago |
+| Pytest / Ruff | Pruebas automáticas y análisis estático |
 | Docker | Ejecución del entorno de infraestructura |
 
 ## Estructura del ecosistema
@@ -230,11 +232,15 @@ python -m alembic check
 ```text
 Trans-Inter-backend/
 ├── app/
+│   ├── api/                # Dependencias y endpoints v1 (/api/v1)
+│   ├── core/               # Configuración, base de datos, seguridad, errores y rate limit
+│   ├── gateways/           # Adaptadores de pasarela (simulador y Mercado Pago)
 │   ├── models/             # Modelos ORM de SQLAlchemy
 │   ├── schemas/            # Esquemas de validación Pydantic
-│   ├── routes/             # Endpoints de la API
-│   ├── services/           # Lógica de negocio
-│   └── main.py             # Punto de entrada de FastAPI
+│   ├── services/           # Lógica de negocio y envío de correo (SMTP/Brevo)
+│   ├── utils/              # Reloj, paginación y utilidades
+│   ├── workers/            # Runner, registry y jobs en segundo plano
+│   └── main.py             # Punto de entrada de FastAPI y worker embebido opcional
 │
 ├── alembic/
 │   ├── versions/           # Historial de migraciones
@@ -242,16 +248,19 @@ Trans-Inter-backend/
 │
 ├── bd/
 │   ├── sql/                # Scripts SQL
-│   └── seed.py             # Datos iniciales
+│   ├── seed.py             # Datos iniciales
+│   └── seed_demo.py        # Datos de demostración completos
 │
+├── tests/                  # Pruebas unitarias, API y workers (pytest)
 ├── .env.example            # Plantilla de variables de entorno
 ├── .gitignore
 ├── alembic.ini             # Configuración de Alembic
+├── pytest.ini              # Configuración de pytest
 ├── requirements.txt        # Dependencias de Python
 └── README.md
 ```
 
-*Nota: La estructura representa la organización prevista del backend y debe mantenerse sincronizada con los directorios realmente existentes.*
+*Nota: La estructura refleja los módulos vigentes de `Trans-Inter-backend`.*
 
 ## Convenciones y seguridad
 
@@ -551,19 +560,22 @@ Módulo de solo lectura exclusivo para `administrador` (`RN-REP-01`, `Cache-Cont
 | `VALIDACION` | `422` | Parámetros de fecha o filtros inválidos |
 ## Pagos y pasarela (`/api/v1`)
 
-Módulo de cobros, emisión atómica de tiquetes (`E2`), webhook autenticado por HMAC (`RN-PAG-05`), manejo de casos anómalos (`E3`, `E8`, `E10`, `RN-PAG-10`), bandeja administrativa y worker `expirar_pagos` (`RN-PAG-13`).
+Módulo de cobros, emisión atómica de tiquetes (`E2`), webhook autenticado por HMAC (`RN-PAG-05`), verificación activa, manejo de casos anómalos (`E3`, `E8`, `E10`, `RN-PAG-10`), bandeja administrativa y worker `expirar_pagos` (`RN-PAG-13`).
 
 ### Adaptador común de pasarela y variables de entorno
 
-- **Interfaz `PasarelaPagos`** ([app/gateways/base.py](app/gateways/base.py)): define `iniciar_pago`, `consultar_pago`, `verificar_firma_webhook` y `solicitar_reembolso`, instanciada mediante `obtener_pasarela()` ([app/gateways/factory.py](app/gateways/factory.py)).
-- **Simulador sandbox** ([app/gateways/simulador.py](app/gateways/simulador.py)): sanitiza toda respuesta eliminando claves de tarjeta o CVV (`card_number`, `numero_tarjeta`, `cvv`, `cvc`, `pan`, `token_tarjeta`) antes de persistir `pago.respuesta_pasarela`.
-- **Variables de entorno**:
-  - `PASARELA_PROVIDER`: proveedor activo (`simulador` por defecto).
-  - `PASARELA_WEBHOOK_SECRET`: secreto compartido para firmar/validar webhooks con HMAC-SHA256.
+- **Interfaz `PasarelaPagos`** ([app/gateways/base.py](app/gateways/base.py)): define `iniciar_pago`, `consultar_pago`, `verificar_firma_webhook` y `solicitar_reembolso`, instanciada mediante `obtener_pasarela()` ([app/gateways/factory.py](app/gateways/factory.py)). Toda respuesta persistida en `pago.respuesta_pasarela` se sanitiza eliminando datos de tarjeta o CVV (`RN-PAG-04`).
+- **Simulador visual (`PASARELA_PROVIDER=simulador`)** ([app/gateways/simulador.py](app/gateways/simulador.py)): genera referencias `SIM-*` hacia el checkout web (`/simulador-pago/{referencia}` cuando se configura `FRONTEND_URL` o `SIMULADOR_CHECKOUT_BASE_URL`), permite simular aprobación/rechazo/monto inconsistente desde la interfaz y soporta `SIMULADOR_REEMBOLSO_FALLAR=true` para probar fallos de reembolso (`RN-CAN-10`).
+- **Mercado Pago Checkout Pro (`PASARELA_PROVIDER=mercadopago`)** ([app/gateways/mercadopago.py](app/gateways/mercadopago.py)): crea preferencias en `/checkout/preferences` (`MERCADOPAGO_SANDBOX=true` usa `sandbox_init_point`), configura `back_urls` de retorno al checkout, agrega `source_news=webhooks` en `MERCADOPAGO_NOTIFICATION_URL` cuando usa `https://`, verifica pagos por API (`GET /v1/payments/search` y `/v1/payments/{id}`) y ejecuta reembolsos totales o parciales (`POST /v1/payments/{id}/refunds`).
+- **Variables de entorno clave**:
+  - `PASARELA_PROVIDER`: `simulador` (por defecto) o `mercadopago`.
+  - `PASARELA_WEBHOOK_SECRET`: secreto HMAC-SHA256 para `/webhooks/pasarela`.
+  - `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET`, `MERCADOPAGO_SANDBOX`, `MERCADOPAGO_CURRENCY_ID`, `MERCADOPAGO_NOTIFICATION_URL`.
 
-### Firma HMAC del webhook
+### Firma de webhooks
 
-- `POST /api/v1/webhooks/pasarela` exige la cabecera `X-Pasarela-Signature: sha256=<hex>`, validada en tiempo constante (`hmac.compare_digest`) contra el cuerpo crudo JSON usando `PASARELA_WEBHOOK_SECRET` antes de procesar o confiar en la carga útil (`401 FIRMA_INVALIDA` si falta o no coincide).
+- `POST /api/v1/webhooks/pasarela`: exige `X-Pasarela-Signature: sha256=<hex>` (`hmac.compare_digest` con `PASARELA_WEBHOOK_SECRET`).
+- `POST /api/v1/webhooks/mercadopago`: exige `x-signature` (`ts=...,v1=...`) validada con `MERCADOPAGO_WEBHOOK_SECRET` sobre el manifesto `id:<data.id en minúsculas>;[request-id:<x-request-id>;]ts:<ts>;`, ignora eventos distintos de `payment` y consulta `GET /v1/payments/{id}` antes de confirmar el pago.
 
 ### Endpoints y etiquetas OpenAPI
 
@@ -572,7 +584,11 @@ Módulo de cobros, emisión atómica de tiquetes (`E2`), webhook autenticado por
 | `POST /api/v1/compras/{compra_id}/pagos` | `Pagos` | Dueño | Inicia cobro (`tarjeta` o `pse`), verifica reserva vigente, límite `PAR-10` y ausencia de pago `pendiente` |
 | `GET /api/v1/compras/{compra_id}/pagos` | `Pagos` | Dueño / Admin | Lista intentos ordenados con `puede_reintentar`, `intentos_restantes` y `pago_en_verificacion` |
 | `GET /api/v1/pagos/{id}` | `Pagos` | Dueño / Admin | Detalle de pago sin datos sensibles |
-| `POST /api/v1/webhooks/pasarela` | `Webhooks` | Firma HMAC | Procesa de forma idempotente aprobaciones y rechazos (`E2`, `E3`, `E8`, `E10`, `RN-PAG-10`) |
+| `GET /api/v1/pagos/por-referencia/{referencia}` | `Pagos` | Dueño / Admin | Consulta detalle de pago por `referencia_externa` para retomar el checkout |
+| `POST /api/v1/pagos/por-referencia/{referencia}/simular` | `Pagos` | Dueño / Admin | Ejecuta aprobación/rechazo/monto inconsistente firmado cuando `PASARELA_PROVIDER=simulador` |
+| `POST /api/v1/pagos/{id}/verificar` | `Pagos` | Dueño / Admin | Consulta activamente la pasarela configurada y confirma el pago si ya fue aprobado/rechazado |
+| `POST /api/v1/webhooks/pasarela` | `Webhooks` | Firma HMAC | Procesa de forma idempotente aprobaciones y rechazos del simulador (`E2`, `E3`, `E8`, `E10`, `RN-PAG-10`) |
+| `POST /api/v1/webhooks/mercadopago` | `Webhooks` | Firma `x-signature` | Receptor nativo de Webhooks v2 de Mercado Pago |
 | `GET /api/v1/admin/pagos/en-revision` | `Pagos - admin` | `administrador` | Bandeja paginada (`creado_en ASC`) indicando `monto_inconsistente` o `pago_duplicado` |
 | `POST /api/v1/admin/pagos/{id}/validar` | `Pagos - admin` | `administrador` | Valida pago `monto_inconsistente` (`E2` o reembolso `pago_tardio` `E8`) |
 | `POST /api/v1/admin/pagos/{id}/descartar` | `Pagos - admin` | `administrador` | Descarta pago `monto_inconsistente` (`rechazado`) y crea reembolso por `monto_pasarela` |
@@ -593,8 +609,15 @@ Módulo de cobros, emisión atómica de tiquetes (`E2`), webhook autenticado por
 
 ## Notificaciones (`/api/v1`, worker `enviar_notificaciones`)
 
-- Cola transaccional `notificacion` ([app/services/notificacion_service.py](app/services/notificacion_service.py)) con plantillas en español para los 7 eventos (`registro`, `recuperacion`, `compra_confirmada`, `cancelacion`, `reembolso`, `viaje_cancelado`, `viaje_reprogramado`), sin revertir operaciones ante fallos SMTP ni exponer contraseñas o datos de tarjeta.
+- Cola transaccional `notificacion` ([app/services/notificacion_service.py](app/services/notificacion_service.py)) con plantillas en español para los 7 eventos (`registro`, `recuperacion`, `compra_confirmada`, `cancelacion`, `reembolso`, `viaje_cancelado`, `viaje_reprogramado`), sin revertir operaciones ante fallos de correo ni exponer contraseñas o datos de tarjeta.
+- Transporte desacoplado en [app/services/email_sender.py](app/services/email_sender.py): `EMAIL_PROVIDER=smtp` (local con Mailpit usando `SMTP_HOST`/`SMTP_PORT`) o `EMAIL_PROVIDER=brevo` vía API REST HTTPS (`BREVO_API_KEY`, `EMAIL_FROM`, `EMAIL_FROM_NAME`) para entornos donde SMTP está bloqueado (p. ej. Render gratuito).
 - El worker [app/workers/jobs/enviar_notificaciones.py](app/workers/jobs/enviar_notificaciones.py) procesa lotes de 50 con `FOR UPDATE SKIP LOCKED`, reintenta hasta 3 veces antes de marcar `fallida` y limpia enlaces con token en `notificacion.carga` (`{"enviado": true}`) tras confirmar el envío (`RN-NOT-03`).
+
+## Workers, modo embebido y cron interno
+
+- **Proceso dedicado (Docker local):** `python -m app.workers.runner` ejecuta periódicamente `expirar_reservas`, `expirar_pagos`, `reintentar_reembolsos`, `enviar_notificaciones`, `alertas_operativas` y `conciliacion` usando *advisory locks* de PostgreSQL.
+- **Modo embebido (despliegue en un único servicio):** activando `EMBEDDED_WORKER_ENABLED=true` (`EMBEDDED_WORKER_TICK_SECONDS=5.0`), el `lifespan` de [app/main.py](app/main.py) inicia el ciclo en segundo plano dentro de FastAPI.
+- **Disparo por cron externo (`POST /api/v1/internal/cron/tick`):** protegido con `X-Cron-Secret` en tiempo constante (`CRON_SECRET`; `503` si falta configurar y `401` si es inválido) y filtro opcional `?job=<nombre>`.
 
 ## Auditoría y conciliación (`/api/v1/admin`)
 
@@ -638,11 +661,14 @@ Módulo transaccional final del Bloque 2 (`Cache-Control: no-store`): consulta d
 
 - **Worker `reintentar_reembolsos` (`PAR-11`)**: [app/workers/jobs/reintentar_reembolsos.py](app/workers/jobs/reintentar_reembolsos.py) conectado en [app/workers/registry.py](app/workers/registry.py) selecciona lotes de 50 reembolsos `pendiente`/`fallido` con `FOR UPDATE SKIP LOCKED`, transiciona a `solicitado` antes de llamar a `PasarelaPagos.solicitar_reembolso(...)`, escala a `en_revision` al alcanzar `reembolso_reintentos_max` y cierra pagos `pago_duplicado` (`en_revision` -> `rechazado`) al aprobarse.
 
-## Pruebas automáticas
+## Pruebas automáticas y lint
 
-Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`):
+Las pruebas usan `trans_inter_test` mediante `TEST_DATABASE_URL` (dueño) y `TEST_DATABASE_URL_APP` (rol restringido `trans_inter_app`, documentadas en `.env.example`). Si en tu `.env` local activaste `mercadopago` o `brevo`, fija los proveedores de prueba en la sesión antes de correr toda la batería heredada:
 
-```bash
+```powershell
+$env:PASARELA_PROVIDER = 'simulador'
+$env:EMAIL_PROVIDER = 'smtp'
+python -m ruff check app tests
 python -m pytest -v
 ```
 
