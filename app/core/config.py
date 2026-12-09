@@ -114,6 +114,7 @@ class Settings(BaseSettings):
     mercadopago_api_base_url: str = Field(
         default="https://api.mercadopago.com",
         validation_alias="MERCADOPAGO_API_BASE_URL",
+    )
     simulador_checkout_base_url: str | None = Field(
         default=None,
         validation_alias="SIMULADOR_CHECKOUT_BASE_URL",

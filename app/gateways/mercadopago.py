@@ -3,6 +3,7 @@ import hmac
 import secrets
 from decimal import Decimal
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -15,6 +16,22 @@ from app.gateways.base import (
 )
 from app.services.pago_validaciones import sanitizar_respuesta_pasarela
 from app.utils.fechas import ahora_utc
+
+
+def _normalizar_notification_url(url: str | None) -> str | None:
+    """Fuerza source_news=webhooks en URLs HTTPS para recibir formato Webhook v2 con x-signature."""
+    if not url:
+        return None
+    limpia = url.strip()
+    if not limpia.startswith("https://"):
+        return None
+    partes = urlsplit(limpia)
+    query = parse_qsl(partes.query, keep_blank_values=True)
+    if not any(k.lower() == "source_news" for k, _ in query):
+        query.append(("source_news", "webhooks"))
+    return urlunsplit(
+        (partes.scheme, partes.netloc, partes.path, urlencode(query), partes.fragment)
+    )
 
 
 def _mapear_estado_mercadopago(status_mp: str | None) -> EstadoConsultaPasarela:
@@ -170,8 +187,9 @@ class PasarelaMercadoPago:
         }
         if back_urls["success"].startswith("https://"):
             cuerpo["auto_return"] = "approved"
-        if self._notification_url and self._notification_url.startswith("https://"):
-            cuerpo["notification_url"] = self._notification_url
+        notif_url = _normalizar_notification_url(self._notification_url)
+        if notif_url:
+            cuerpo["notification_url"] = notif_url
 
         url = f"{self._api_base_url}/checkout/preferences"
         try:
@@ -298,7 +316,11 @@ class PasarelaMercadoPago:
         if not ts or not v1:
             return False
 
-        manifest = f"id:{data_id};request-id:{request_id or ''};ts:{ts};"
+        segmentos_manifest = [f"id:{data_id.strip().lower()}"]
+        if request_id and request_id.strip():
+            segmentos_manifest.append(f"request-id:{request_id.strip()}")
+        segmentos_manifest.append(f"ts:{ts}")
+        manifest = ";".join(segmentos_manifest) + ";"
         firma_esperada = hmac.new(
             self._webhook_secret.encode("utf-8"),
             manifest.encode("utf-8"),

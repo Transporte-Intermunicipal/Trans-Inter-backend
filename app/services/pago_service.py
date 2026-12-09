@@ -669,6 +669,9 @@ def verificar_estado_pago(
         pago_estado=pago.estado,
         tiquetes_emitidos=0,
         reembolso_id=None,
+    )
+
+
 def simular_resultado_pasarela(
     db: Session,
     *,
