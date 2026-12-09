@@ -19,7 +19,11 @@ def obtener_pasarela(
     )
 
     if nombre == "simulador":
-        return PasarelaSimulador(webhook_secret=secreto)
+        return PasarelaSimulador(
+            webhook_secret=secreto,
+            base_url=settings.simulador_url_pago_base,
+            reembolso_fallar=settings.simulador_reembolso_fallar,
+        )
 
     if nombre == "mercadopago":
         return PasarelaMercadoPago(

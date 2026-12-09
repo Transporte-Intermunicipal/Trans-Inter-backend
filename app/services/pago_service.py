@@ -1,4 +1,5 @@
 import logging
+import secrets
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
@@ -8,9 +9,10 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import ErrorNegocio, obtener_nombre_restriccion, traducir_error_db
 from app.db.transacciones import ejecutar_en_contexto
-from app.gateways import PasarelaPagos, obtener_pasarela
+from app.gateways import PasarelaPagos, PasarelaSimulador, obtener_pasarela
 from app.models import (
     Compra,
     DetalleReserva,
@@ -523,16 +525,22 @@ def listar_pagos_compra(
     )
 
 
-def obtener_pago(
+def _cargar_pago_autorizado(
     db: Session,
-    pago_id: int,
+    *,
     usuario_actual: Usuario,
-) -> PagoOut:
-    """Obtiene el detalle no sensible de un pago para dueño o administrador."""
+    pago_id: int | None = None,
+    referencia_externa: str | None = None,
+) -> tuple[Pago, Compra]:
+    filtro = (
+        Pago.id == pago_id
+        if pago_id is not None
+        else Pago.referencia_externa == str(referencia_externa or "").strip()
+    )
     fila = db.execute(
         select(Pago, Compra)
         .join(Compra, Compra.id == Pago.compra_id)
-        .where(Pago.id == pago_id)
+        .where(filtro)
     ).first()
     if fila is None:
         raise ErrorNegocio(
@@ -550,6 +558,34 @@ def obtener_pago(
             detail="Pago no encontrado.",
             status=404,
         )
+    return pago, compra
+
+
+def obtener_pago(
+    db: Session,
+    pago_id: int,
+    usuario_actual: Usuario,
+) -> PagoOut:
+    """Obtiene el detalle no sensible de un pago para dueño o administrador."""
+    pago, _ = _cargar_pago_autorizado(
+        db,
+        usuario_actual=usuario_actual,
+        pago_id=pago_id,
+    )
+    return construir_pago_out(pago)
+
+
+def obtener_pago_por_referencia(
+    db: Session,
+    referencia_externa: str,
+    usuario_actual: Usuario,
+) -> PagoOut:
+    """Obtiene el detalle no sensible de un pago por referencia externa."""
+    pago, _ = _cargar_pago_autorizado(
+        db,
+        usuario_actual=usuario_actual,
+        referencia_externa=referencia_externa,
+    )
     return construir_pago_out(pago)
 
 
@@ -633,6 +669,75 @@ def verificar_estado_pago(
         pago_estado=pago.estado,
         tiquetes_emitidos=0,
         reembolso_id=None,
+def simular_resultado_pasarela(
+    db: Session,
+    *,
+    referencia_externa: str,
+    accion: str,
+    usuario_actual: Usuario,
+    ahora: datetime | None = None,
+) -> WebhookResultadoOut:
+    """Dispara el flujo de webhook firmado del simulador desde el checkout web."""
+    settings = get_settings()
+    if settings.pasarela_provider.strip().lower() != "simulador":
+        raise ErrorNegocio(
+            codigo="PASARELA_NO_SIMULADOR",
+            detail="La simulación manual solo está habilitada cuando PASARELA_PROVIDER=simulador.",
+            status=409,
+        )
+
+    pago, _ = _cargar_pago_autorizado(
+        db,
+        usuario_actual=usuario_actual,
+        referencia_externa=referencia_externa,
+    )
+    valor_pago = Decimal(int(pago.valor))
+    if accion == "aprobar":
+        estado_reportado = "aprobado"
+        monto_pasarela = valor_pago
+    elif accion == "rechazar":
+        estado_reportado = "rechazado"
+        monto_pasarela = valor_pago
+    elif accion == "monto_inconsistente":
+        estado_reportado = "aprobado"
+        monto_pasarela = (
+            valor_pago - Decimal(1000)
+            if valor_pago > Decimal(1000)
+            else valor_pago + Decimal(100)
+        )
+    else:
+        raise ValueError(f"Acción de simulación no admitida: {accion!r}")
+
+    payload = WebhookPasarelaIn(
+        referencia_externa=pago.referencia_externa,
+        estado=estado_reportado,
+        monto_pasarela=monto_pasarela,
+        codigo_autorizacion=(
+            f"SIM-{accion.upper()}" if estado_reportado == "aprobado" else None
+        ),
+        evento_id=f"sim-ui-{secrets.token_hex(6)}",
+    )
+    raw_bytes = payload.model_dump_json().encode("utf-8")
+    simulador = PasarelaSimulador(
+        webhook_secret=settings.pasarela_webhook_secret,
+        base_url=settings.simulador_url_pago_base,
+        reembolso_fallar=settings.simulador_reembolso_fallar,
+    )
+    firma = simulador.firmar_webhook(raw_bytes)
+    if not simulador.verificar_firma_webhook(raw_bytes, firma):
+        raise ErrorNegocio(
+            codigo="FIRMA_INVALIDA",
+            detail="Firma HMAC de webhook inválida.",
+            status=401,
+        )
+
+    return procesar_confirmacion_pasarela(
+        db,
+        referencia_externa=payload.referencia_externa,
+        estado_reportado=payload.estado,
+        monto_pasarela=payload.monto_pasarela,
+        payload_crudo=payload,
+        ahora=ahora,
     )
 
 

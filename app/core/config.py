@@ -114,6 +114,27 @@ class Settings(BaseSettings):
     mercadopago_api_base_url: str = Field(
         default="https://api.mercadopago.com",
         validation_alias="MERCADOPAGO_API_BASE_URL",
+    simulador_checkout_base_url: str | None = Field(
+        default=None,
+        validation_alias="SIMULADOR_CHECKOUT_BASE_URL",
+    )
+    simulador_reembolso_fallar: bool = Field(
+        default=False,
+        validation_alias="SIMULADOR_REEMBOLSO_FALLAR",
+    )
+
+    # Worker embebido y cron externo (Render gratis / despliegue en un solo servicio)
+    embedded_worker_enabled: bool = Field(
+        default=False,
+        validation_alias="EMBEDDED_WORKER_ENABLED",
+    )
+    embedded_worker_tick_seconds: float = Field(
+        default=5.0,
+        validation_alias="EMBEDDED_WORKER_TICK_SECONDS",
+    )
+    cron_secret: str | None = Field(
+        default=None,
+        validation_alias="CRON_SECRET",
     )
 
     # Rate limiting (RN-CUE-15)
@@ -191,7 +212,19 @@ class Settings(BaseSettings):
                 "ACCESS_TOKEN_EXPIRE_MINUTES debe ser mayor que cero."
             )
 
+        if self.embedded_worker_tick_seconds <= 0:
+            raise ValueError(
+                "EMBEDDED_WORKER_TICK_SECONDS debe ser mayor que cero."
+            )
+
         return self
+
+    @property
+    def simulador_url_pago_base(self) -> str:
+        """URL base para abrir el checkout simulado en el navegador."""
+        if self.simulador_checkout_base_url and self.simulador_checkout_base_url.strip():
+            return self.simulador_checkout_base_url.strip().rstrip("/")
+        return f"{self.frontend_url.rstrip('/')}/simulador-pago"
 
     @property
     def cors_origins_list(self) -> list[str]:
