@@ -232,9 +232,9 @@ class Settings(BaseSettings):
         """Convierte los orígenes CORS separados por comas en una lista."""
 
         return [
-            origin.strip()
+            origin.strip().rstrip("/")
             for origin in self.cors_origins.split(",")
-            if origin.strip()
+            if origin.strip().rstrip("/")
         ]
 
 
