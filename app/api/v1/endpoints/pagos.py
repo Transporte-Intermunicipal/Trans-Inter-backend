@@ -119,6 +119,23 @@ def obtener_detalle_pago(
     return pago_service.obtener_pago(db, pago_id, usuario_actual)
 
 
+@router_usuario.post(
+    "/pagos/{pago_id}/verificar",
+    response_model=WebhookResultadoOut,
+    responses={404: {"model": ErrorOut}, 502: {"model": ErrorOut}},
+)
+def verificar_pago_con_pasarela(
+    pago_id: Annotated[int, Path(gt=0)],
+    usuario_actual: UsuarioActual,
+    db: DbSession,
+):
+    return pago_service.verificar_estado_pago(
+        db,
+        pago_id=pago_id,
+        usuario_actual=usuario_actual,
+    )
+
+
 router_admin = APIRouter(
     prefix="/admin/pagos",
     tags=["Pagos - admin"],

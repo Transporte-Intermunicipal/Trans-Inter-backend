@@ -589,6 +589,86 @@ def obtener_pago_por_referencia(
     return construir_pago_out(pago)
 
 
+def verificar_estado_pago(
+    db: Session,
+    *,
+    pago_id: int,
+    usuario_actual: Usuario,
+    pasarela: PasarelaPagos | None = None,
+    ahora: datetime | None = None,
+) -> WebhookResultadoOut:
+    """Consulta activamente la pasarela y aplica confirmación si ya cambió de estado."""
+    fila = db.execute(
+        select(Pago, Compra)
+        .join(Compra, Compra.id == Pago.compra_id)
+        .where(Pago.id == pago_id)
+    ).first()
+    if fila is None:
+        raise ErrorNegocio(
+            codigo="PAGO_NO_ENCONTRADO",
+            detail="Pago no encontrado.",
+            status=404,
+        )
+    pago, compra = fila
+    if (
+        compra.usuario_id != usuario_actual.id
+        and usuario_actual.rol != "administrador"
+    ):
+        raise ErrorNegocio(
+            codigo="PAGO_NO_ENCONTRADO",
+            detail="Pago no encontrado.",
+            status=404,
+        )
+
+    if pago.estado != "pendiente":
+        reembolso_id = db.scalar(
+            select(Reembolso.id)
+            .where(Reembolso.pago_id == pago.id)
+            .order_by(Reembolso.id.asc())
+        )
+        tiquetes_emitidos = (
+            int(
+                db.scalar(
+                    select(func.count(Tiquete.id)).where(
+                        Tiquete.compra_id == compra.id
+                    )
+                )
+                or 0
+            )
+            if pago.estado == "aprobado"
+            else 0
+        )
+        return WebhookResultadoOut(
+            procesado=True,
+            idempotente=True,
+            accion="IDEMPOTENTE",
+            pago_estado=pago.estado,
+            tiquetes_emitidos=tiquetes_emitidos,
+            reembolso_id=int(reembolso_id) if reembolso_id is not None else None,
+        )
+
+    referencia_externa = pago.referencia_externa
+    valor_pago = Decimal(int(pago.valor))
+    gateway = pasarela if pasarela is not None else obtener_pasarela()
+    consulta = gateway.consultar_pago(referencia_externa)
+
+    if consulta.estado in ("aprobado", "rechazado"):
+        return procesar_confirmacion_pasarela(
+            db,
+            referencia_externa=referencia_externa,
+            estado_reportado=consulta.estado,
+            monto_pasarela=consulta.monto_pasarela or valor_pago,
+            payload_crudo=consulta.respuesta_pasarela,
+            ahora=ahora,
+        )
+
+    return WebhookResultadoOut(
+        procesado=False,
+        idempotente=True,
+        accion="PENDIENTE_PASARELA",
+        pago_estado=pago.estado,
+        tiquetes_emitidos=0,
+        reembolso_id=None,
 def simular_resultado_pasarela(
     db: Session,
     *,
