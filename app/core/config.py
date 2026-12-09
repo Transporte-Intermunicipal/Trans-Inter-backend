@@ -91,6 +91,30 @@ class Settings(BaseSettings):
         default="dev-pasarela-webhook-secret",
         validation_alias="PASARELA_WEBHOOK_SECRET",
     )
+    mercadopago_access_token: str | None = Field(
+        default=None,
+        validation_alias="MERCADOPAGO_ACCESS_TOKEN",
+    )
+    mercadopago_webhook_secret: str | None = Field(
+        default=None,
+        validation_alias="MERCADOPAGO_WEBHOOK_SECRET",
+    )
+    mercadopago_sandbox: bool = Field(
+        default=True,
+        validation_alias="MERCADOPAGO_SANDBOX",
+    )
+    mercadopago_currency_id: str = Field(
+        default="COP",
+        validation_alias="MERCADOPAGO_CURRENCY_ID",
+    )
+    mercadopago_notification_url: str | None = Field(
+        default=None,
+        validation_alias="MERCADOPAGO_NOTIFICATION_URL",
+    )
+    mercadopago_api_base_url: str = Field(
+        default="https://api.mercadopago.com",
+        validation_alias="MERCADOPAGO_API_BASE_URL",
+    )
 
     # Rate limiting (RN-CUE-15)
     rate_limit_enabled: bool = Field(
@@ -126,6 +150,18 @@ class Settings(BaseSettings):
         if proveedor_email == "brevo" and not (self.brevo_api_key or "").strip():
             raise ValueError(
                 "BREVO_API_KEY es obligatorio cuando EMAIL_PROVIDER=brevo."
+            )
+
+        proveedor_pago = self.pasarela_provider.strip().lower()
+        if proveedor_pago not in {"simulador", "mercadopago"}:
+            raise ValueError(
+                "PASARELA_PROVIDER debe ser 'simulador' o 'mercadopago'."
+            )
+        if proveedor_pago == "mercadopago" and not (
+            self.mercadopago_access_token or ""
+        ).strip():
+            raise ValueError(
+                "MERCADOPAGO_ACCESS_TOKEN es obligatorio cuando PASARELA_PROVIDER=mercadopago."
             )
 
         if self.environment.lower() != "development":
