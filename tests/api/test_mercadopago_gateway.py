@@ -162,7 +162,7 @@ def test_MP03_iniciar_pago_https_agrega_auto_return_y_notification_url_y_error_n
     res = gw.iniciar_pago(compra_id=10, valor=50000, metodo="tarjeta", referencia_externa="MP-PROD-1")
     assert capturado["body"]["auto_return"] == "approved"
     assert capturado["body"]["notification_url"] == (
-        "https://api.via-transinter.app/api/v1/webhooks/mercadopago"
+        "https://api.via-transinter.app/api/v1/webhooks/mercadopago?source_news=webhooks"
     )
     assert res.url_pago == (
         "https://www.mercadopago.com.co/checkout/v1/redirect?pref_id=pref-prod-1"
@@ -305,6 +305,16 @@ def test_MP06_verificar_firma_notificacion_mp():
         data_id="123456",
         request_id="req-abc-1",
         signature_header=None,
+    )
+
+    manifest_lower = "id:abc-999;ts:1733600005;"
+    v1_lower = hmac.new(
+        secret.encode("utf-8"), manifest_lower.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    assert gw.verificar_firma_notificacion_mp(
+        data_id="ABC-999",
+        request_id=None,
+        signature_header=f"ts=1733600005,v1={v1_lower}",
     )
 
 
@@ -544,3 +554,23 @@ def test_MP10_reintento_reembolso_mercadopago_usa_pasarela_real(engine, app_engi
             assert reemb.referencia_externa == "MP-REM-888999"
     finally:
         _limpiar_escenario_reemb(engine, ids)
+
+
+def test_MP11_webhook_mercadopago_acepta_query_params_e_ignora_merchant_order(
+    client, monkeypatch
+):
+    secret = "wh-mp-secret-888"
+    gw = PasarelaMercadoPago(access_token="TEST-token", webhook_secret=secret)
+    monkeypatch.setattr("app.api.v1.endpoints.webhooks.obtener_pasarela", lambda *a, **k: gw)
+
+    manifest = "id:998877;request-id:req-q-1;ts:1733600010;"
+    v1 = hmac.new(secret.encode("utf-8"), manifest.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    resp = client.post(
+        "/api/v1/webhooks/mercadopago?data.id=998877&type=merchant_order",
+        headers={"x-signature": f"ts=1733600010,v1={v1}", "x-request-id": "req-q-1"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["procesado"] is False
+    assert body["accion"] == "EVENTO_IGNORADO"
