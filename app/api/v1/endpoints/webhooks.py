@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
@@ -14,6 +15,7 @@ from app.schemas.pagos import WebhookPasarelaIn, WebhookResultadoOut
 from app.services import pago_service
 
 DbSession = Annotated[Session, Depends(get_db)]
+logger = logging.getLogger(__name__)
 
 
 def _cache_no_store(response: Response) -> None:
@@ -91,7 +93,9 @@ async def recibir_webhook_mercadopago(
     request: Request,
     db: DbSession,
     data_id_query: str | None = Query(default=None, alias="data.id"),
+    id_query: str | None = Query(default=None, alias="id"),
     type_query: str | None = Query(default=None, alias="type"),
+    topic_query: str | None = Query(default=None, alias="topic"),
     x_signature: str | None = Header(default=None, alias="x-signature"),
     x_request_id: str | None = Header(default=None, alias="x-request-id"),
 ):
@@ -114,19 +118,46 @@ async def recibir_webhook_mercadopago(
             payload = {}
 
     data_obj = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-    data_id = str(data_id_query or data_obj.get("id") or "").strip()
-    evento_tipo = str(type_query or payload.get("type") or payload.get("topic") or "").strip().lower()
+    data_id = str(data_id_query or id_query or data_obj.get("id") or "").strip()
+    evento_tipo = str(
+        type_query or topic_query or payload.get("type") or payload.get("topic") or ""
+    ).strip().lower()
 
     if not gateway.verificar_firma_notificacion_mp(
         data_id=data_id,
         request_id=x_request_id,
         signature_header=x_signature,
     ):
+        sig_keys = (
+            ",".join(
+                seg.strip().partition("=")[0].strip()
+                for seg in x_signature.split(",")
+                if "=" in seg
+            )
+            if x_signature
+            else "none"
+        )
+        logger.warning(
+            "Webhook Mercado Pago rechazado por firma inválida "
+            "(type=%s, data_id=%s, has_sig=%s, sig_keys=%s, has_req_id=%s).",
+            evento_tipo,
+            data_id,
+            bool(x_signature),
+            sig_keys,
+            bool(x_request_id),
+        )
         raise ErrorNegocio(
             codigo="FIRMA_INVALIDA",
             detail="Firma x-signature de Mercado Pago ausente o inválida.",
             status=401,
         )
+
+    logger.info(
+        "Webhook Mercado Pago validado (type=%s, data_id=%s, action=%s).",
+        evento_tipo,
+        data_id,
+        payload.get("action"),
+    )
 
     if evento_tipo and evento_tipo != "payment":
         return WebhookResultadoOut(
